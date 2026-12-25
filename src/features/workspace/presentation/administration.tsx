@@ -308,6 +308,14 @@ export function AdminForms() {
             ['Area', c.area],
             ['Collector', person(c.agent)],
             ['Outstanding', money(sum(loans, (p) => (p.loan.stage === 'Active' ? p.balance : 0)))],
+            [
+              'Principal outstanding',
+              money(sum(loans, (p) => (p.loan.issued ? p.principalLeft : 0))),
+            ],
+            [
+              'Interest outstanding',
+              money(sum(loans, (p) => (p.loan.issued ? p.interestLeft : 0))),
+            ],
           ]}
         />
         <h3>{copy('Loans')}</h3>

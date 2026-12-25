@@ -29,7 +29,8 @@ The local demo password is `FinVasDemo1!`. Never use real credentials in the dem
 
 Use one tab throughout. Refreshing or switching roles preserves the demo records in session storage. **Demo → Reset demo** restores the starting records in that tab. Use fictional information only.
 
-The preview uses a sample flat rate for the full term, whole paise, rounding remainders in the final installment, and oldest-first payments. It assumes no fees or holiday adjustments. These settings are for interface review. Hosted development uses server-side transactions. Production lending rules still require approval.
+Select **Tenant Super Administrator → Loan products → New product** to configure daily, weekly, monthly or custom collection rules. See [Configurable vatti products](docs/configurable-vatti-products.md) for examples, constraints and the rollout plan. Existing sample agreements keep their flat-term rules. Use fictional data only.
+
 
 [Desktop login](docs/previews/login-1366.png) · [Mobile login](docs/previews/login-360.png) · [Platform](docs/previews/global-dashboard.png) · [Tenant](docs/previews/dashboard.png) · [Collector](docs/previews/collections-mobile.png)
 
@@ -93,7 +94,7 @@ Keep the demo in `.env.development.local` and put the project URL and publishabl
 
 ### FINVAS development database
 
-The [FINVAS dashboard](https://supabase.com/dashboard/project/mbrdejiprlgpefynqhqi) belongs to FIN in `eu-west-1`. The five [migrations](supabase/migrations) match the hosted history. They create 20 RLS-enabled tables. Private functions check role, membership and assignment on every command. The browser calls scoped read and command functions using its signed-in session. The 12 private tables have no direct browser grants. Never load `tests/database/fictional.sql` into a hosted database. Regenerate [provider types](src/infrastructure/supabase/database.types.ts) from the public schema after schema changes.
+The [FINVAS dashboard](https://supabase.com/dashboard/project/mbrdejiprlgpefynqhqi) belongs to FIN in `eu-west-1`. The first five [migrations](supabase/migrations) describe the original hosted development setup. The sixth migration for configurable products is pending on the hosted project. They create 20 RLS-enabled tables. Private functions check role, membership and assignment on every command. The browser calls scoped read and command functions using its signed-in session. The 12 private tables have no direct browser grants. Never load `tests/database/fictional.sql` into a hosted database. Regenerate [provider types](src/infrastructure/supabase/database.types.ts) from the public schema after schema changes.
 
 Public signup and anonymous sign-in are off. Email confirmation is on and the minimum password length is 12. The [hosted Auth settings](https://supabase.com/dashboard/project/mbrdejiprlgpefynqhqi/auth/url-configuration) use `https://finvas-dev.pages.dev` as the Site URL and allow `/reset-password` and `/accept-invite` on both that origin and `http://127.0.0.1:5174`. Keep [local Auth settings](supabase/config.toml) separate. The initial platform administrator was invited through the dashboard and mapped by Auth UUID. Subsequent staff invitations use the authorized [invite-staff function](supabase/functions/invite-staff/index.ts). The authenticated sender supplies only an invitation ID. The function checks Auth and resolves the recipient through the database before sending. No privileged key belongs in the frontend.
 
@@ -122,7 +123,7 @@ The invitation dialog displays a safe reason when delivery fails. HTTP 429 means
 
 ### Development lending only
 
-The migration leaves `finvas_private.configuration.development_lending` off by default. It is enabled only for this FINVAS development project. Loans retain their product version. Schedules use flat interest per full term, half-up rounding to paise and a final-installment remainder. Monthly dates keep their original anchor and clamp to month end when needed. No fees, holiday shifts or rebates apply. Partial and early payments allocate oldest first and principal before interest. Overpayments are rejected. A reversal records a new negative ledger entry and recomputes the cumulative allocation. The original receipt remains available.
+The original flat-term migration leaves `finvas_private.configuration.development_lending` off by default. It is enabled only for this FINVAS development project. Loans retain their product version. Legacy schedules use flat interest per full term, half-up rounding to paise and a final-installment remainder. Monthly dates keep their original anchor and clamp to month end when needed. No fees, holiday shifts or rebates apply. Partial and early payments allocate oldest first and principal before interest. Overpayments are rejected. A reversal records a new negative ledger entry and recomputes the cumulative allocation. The original receipt remains available.
 
 Do not use this financial model with real records. For deployment, agree production rules, configure SMTP and verify production callbacks, verify the two-tenant matrix with actual staff identities, and test backups, rollback and concurrency. The current read API returns the authorized workspace in one response. Review server-side pagination and reporting as volumes grow.
 

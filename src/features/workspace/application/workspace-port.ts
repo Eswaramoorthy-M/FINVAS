@@ -2,8 +2,18 @@ import type { Book, Product, Borrower } from '../domain/book'
 import type { Role } from '@/features/auth/domain/access'
 
 export type WorkspaceData = Book & { role: Role; day: string; agent: string; development: boolean }
-export type LoanInput = { product: string; version: number; principal: number; first: string }
+export type LoanInput = {
+  product: string
+  version: number
+  principal: number
+  first: string
+  previous?: string
+  customer?: string
+  payoff?: number
+}
 export type Preview = {
+  upfront?: number
+  payoff?: number
   interest: number
   rows: { date: string; number: number; base: number; fee: number; amount: number }[]
 }
@@ -25,12 +35,23 @@ export type Command =
       id: string
       amount: number
       expected: number
+      mode?: string
+      principal?: number
+      revision?: number
       date: string
       method: string
       reference: string
       note: string
     }
   | { op: 'request'; id: string; reason: string }
+  | {
+      op: 'visit'
+      id: string
+      reason: string
+      followUp?: string
+      extend: boolean
+      revision: number
+    }
   | { op: 'export' }
 
 export type InvitationIssue =

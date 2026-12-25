@@ -1,3 +1,6 @@
+import { defaults, plan as calculatePlan } from '@/features/workspace/domain/vatti'
+import type { Policy } from '@/features/workspace/domain/vatti'
+import type { Frequency } from '@/features/workspace/domain/book'
 import { PGlite } from '@electric-sql/pglite'
 import { readdirSync, readFileSync } from 'node:fs'
 import { beforeAll, afterAll, test, expect } from 'vitest'
@@ -278,6 +281,210 @@ test('versioned schedules, collections, retries, closure and reversal reconcile 
   expect(
     (await db.query('select count(*)::int as n from finvas_private.ledger_entries')).rows,
   ).toEqual([{ n: 4 }])
+})
+const vatti = async (op: string, body: Record<string, unknown>) =>
+  cmd(op, {
+    ...body,
+    rules:
+      body.policy || body.revision !== undefined ? 'development-vatti-v2' : 'development-flat-v1',
+  })
+async function productFor(policy: Policy, frequency: Frequency = 'Monthly', count = 3) {
+  const item = {
+    name: 'Rules ' + frequency,
+    frequency,
+    count,
+    active: true,
+    rate: 200,
+    policy,
+    interval: frequency === 'Weekly' ? 7 : 1,
+    version: 1,
+  }
+  const product = await vatti('product', item)
+  return { ...item, id: product.id }
+}
+async function loanFor(policy: Policy, principal = 1000000, previous?: string, payoff = 0) {
+  const p = await productFor(policy)
+  const first = ((await snapshot()) as Book & { day: string }).day
+  const loan = await cmd('draft', {
+    customer: 'A1',
+    product: p.id,
+    version: 1,
+    principal,
+    first,
+    previous,
+    payoff,
+  })
+  await cmd('approve', loan)
+  await cmd('issue', { ...loan, method: 'Cash', reference: 'sample' })
+  return { id: loan.id, date: first }
+}
+const flexible: Policy = {
+  ...defaults,
+  repayment: 'flexible',
+  basis: 'reducing',
+  ratePeriod: 'cycle',
+  allocation: 'interest',
+  settlement: 'due_only',
+  renewal: 'offset',
+  advance: false,
+}
+test('product settings stay tenant scoped and reject contradictory terms', async () => {
+  await admin('update finvas_private.configuration set development_lending=true')
+  await staff(3)
+  await expect(productFor(defaults)).rejects.toThrow('Access denied')
+  await staff(2)
+  for (const bad of [
+    { ...defaults, excluded: [1, 2, 3, 4, 5, 6, 7] },
+    { ...flexible, upfront: true },
+    { ...defaults, minimum: 100, maximum: 1 },
+    { ...defaults, settlement: 'disabled' as const, renewal: 'offset' as const },
+  ])
+    await expect(productFor(bad)).rejects.toThrow('Check product rules')
+  const p = await productFor({ ...defaults, maximum: 500000 })
+  await expect(
+    cmd('preview', { product: p.id, version: 1, principal: 500001, first: '2040-01-31' }),
+  ).rejects.toThrow()
+  await staff(4)
+  await expect(
+    cmd('preview', { product: p.id, version: 1, principal: 400000, first: '2040-01-31' }, id(12)),
+  ).rejects.toThrow()
+})
+test('calendar and rounding agree with TypeScript across daily, weekly, monthly and custom products', async () => {
+  await staff(2)
+  for (const frequency of ['Daily', 'Weekly', 'Monthly', 'Custom'] as const) {
+    const policy: Policy = {
+      ...defaults,
+      rounding: frequency === 'Weekly' ? 'rupee' : 'paise',
+      weekday: frequency === 'Weekly' ? 1 : 0,
+      monthDay: frequency === 'Monthly' ? 15 : 0,
+      excluded: [7],
+      holidays: ['2040-02-01', '2040-02-15'],
+    }
+    const p = await productFor(policy, frequency, 6)
+    const first = '2040-01-31',
+      principal = 102519
+    const preview = await cmd('preview', { product: p.id, version: 1, principal, first })
+    const plan = calculatePlan(p, principal, first)
+    expect(preview.rows).toMatchObject(plan.rows)
+    expect(preview.rows.map((r) => r.date)).not.toContain('2040-02-15')
+    expect(preview.rows.reduce((s, r) => s + r.amount, 0)).toBe(principal + plan.interest)
+  }
+})
+test('split, partial principal, interest only, settlement and owner reversal preserve exact balances', async () => {
+  await staff(2)
+  const l = await loanFor(flexible)
+  await staff(3)
+  const pay = {
+    ...l,
+    amount: 20000,
+    mode: 'interest',
+    method: 'Cash',
+    expected: 1060000,
+    revision: 0,
+  }
+  const receipt = await vatti('collect', pay)
+  await expect(vatti('collect', pay)).rejects.toThrow()
+  const second = await vatti('collect', {
+    ...pay,
+    amount: 500000,
+    mode: 'principal',
+    revision: 1,
+    expected: 1040000,
+  })
+  let data = await snapshot()
+  expect(data.payments.find((p) => p.id === receipt.id)).toMatchObject({
+    principalPaid: 0,
+    interestPaid: 20000,
+  })
+  expect(data.payments.find((p) => p.id === second.id)).toMatchObject({
+    balance: 520000,
+    principalPaid: 500000,
+  })
+  expect(data.loans.find((x) => x.id === l.id)?.installments?.map((r) => r.fee)).toEqual([
+    20000, 10000, 10000,
+  ])
+  const settle = { ...pay, amount: 500000, mode: 'settle', expected: 520000, revision: 2 }
+  await expect(vatti('collect', settle)).rejects.toThrow()
+  await staff(2)
+  const last = await vatti('collect', settle)
+  expect((await snapshot()).payments.find((p) => p.id === last.id)?.balance).toBe(0)
+  await cmd('request', { ...last, reason: 'Correction' })
+  await cmd('reverse', last)
+  data = await snapshot()
+  expect(data.loans.find((x) => x.id === l.id)).toMatchObject({ received: 520000 })
+  expect(data.loans.find((x) => x.id === l.id)?.installments?.map((r) => r.fee)).toEqual([
+    20000, 10000, 10000,
+  ])
+})
+test('upfront interest and renewal offset reduce cash once and keep noncash receipts out of collections', async () => {
+  await staff(2)
+  const old = await loanFor(flexible)
+  await expect(snapshot(null)).rejects.toThrow()
+  const next = await loanFor({ ...defaults, upfront: true }, 2000000, old.id, 1020000)
+  const data = await snapshot()
+  expect(data.loans.find((l) => l.id === next.id)).toMatchObject({
+    previous: old.id,
+    upfront: 40000,
+    payoff: 1020000,
+  })
+  expect(data.payments.find((p) => p.loan === old.id)).toMatchObject({
+    amount: 1020000,
+    balance: 0,
+    method: 'Renewal',
+  })
+  await staff(1)
+  const summary = (await snapshot(null)).companies.find((c) => c.id === id(11))
+  await admin('select 1')
+  expect(
+    (
+      await db.query(
+        'select d.principal from finvas_private.disbursements d join finvas_private.loans l on l.id=d.loan_id where l.code=$1',
+        [next.id],
+      )
+    ).rows[0],
+  ).toEqual({ principal: 940000 })
+  const net = await db.query<{ n: number }>(
+    "select sum(c.amount)::int as n from finvas_private.collections c left join finvas_private.corrections k on k.collection_id=c.id where c.method<>'Renewal' and coalesce(k.status,'')<>'Reversed'",
+  )
+  expect(summary?.collected).toBe(net.rows[0]!.n)
+})
+test('missed visits defer a cycle only when authorized and never count as collections', async () => {
+  await staff(2)
+  const l = await loanFor({ ...defaults, missed: 'extend', partial: false, advance: false })
+  await staff(3)
+  const pay = { ...l, revision: 0, mode: 'auto', method: 'Cash', amount: 100, expected: 1020000 }
+  await expect(vatti('collect', pay)).rejects.toThrow()
+  const input = { ...l, revision: 0, reason: 'Shop closed', extend: true }
+  await vatti('visit', input)
+  await expect(vatti('visit', { ...input, revision: 1 })).rejects.toThrow()
+  const updated = (await snapshot()).loans.find((v) => v.id === l.id)!
+  expect(updated.received).toBe(0)
+  expect(updated.visits?.[0]?.reason).toBe('Shop closed')
+  expect(updated.installments![0]!.date > l.date).toBe(true)
+  await expect(vatti('collect', { ...pay, revision: 1, amount: 340000 })).rejects.toThrow()
+})
+test('locked allocation allows partial payments without overriding priority and survives product edits', async () => {
+  await staff(2)
+  const policy: Policy = { ...defaults, allocation: 'interest', manualSplit: false }
+  const loan = await loanFor(policy)
+  const before = (await snapshot()).loans.find((x) => x.id === loan.id)!
+  await vatti('product', {
+    ...before.terms,
+    version: 2,
+    policy: { ...policy, manualSplit: true, allocation: 'principal' },
+  })
+  await staff(3)
+  const body = { ...loan, revision: 0, amount: 3000, expected: 1020000, method: 'Cash' }
+  await expect(vatti('collect', { ...body, mode: 'principal' })).rejects.toThrow(
+    'Payment does not match product rules',
+  )
+  const posted = await vatti('collect', { ...body, mode: 'auto' })
+  const data = await snapshot()
+  expect(data.loans.find((x) => x.id === loan.id)?.terms).toMatchObject({ version: 1, policy })
+  expect(data.payments.find((p) => p.id === posted.id)).toMatchObject({
+    principalPaid: 0,
+    interestPaid: 3000,
+  })
 })
 test('loss of assignment, membership, tenant and profile access takes effect for the same subject', async () => {
   await admin('delete from customer_assignments')

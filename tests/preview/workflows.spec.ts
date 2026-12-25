@@ -169,3 +169,44 @@ test('mobile dashboard supports all six languages without external services', as
   expect(labels.size).toBe(6)
   expect(external).toEqual([])
 })
+
+test('tenant product settings fit a phone in all six languages and preserve configured rules', async ({
+  page,
+}) => {
+  await start(page, owner)
+  await goto(page, 'Loan products')
+  await page.setViewportSize({ width: 360, height: 800 })
+  const labels = new Set<string>()
+  for (const code of ['ta', 'ml', 'kn', 'hi', 'te', 'en']) {
+    await page.locator('.bar select').selectOption(code)
+    await expect(page.locator('html')).toHaveAttribute('lang', code)
+    await page.locator('main').getByRole('button').first().click()
+    const panel = page.getByRole('dialog')
+    await expect(panel.locator('.rule-section')).toHaveCount(3)
+    labels.add(await panel.locator('.rule-section h3').first().innerText())
+    expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth), code).toBeLessThanOrEqual(
+      1,
+    )
+    if (code !== 'en') await page.keyboard.press('Escape')
+  }
+  expect(labels.size).toBe(6)
+  await field(page, 'Product name').fill('100 days')
+  await field(page, 'Installments').fill('100')
+  await field(page, 'Flat rate per term (%)').fill('10')
+  await field(page, 'Deduct all interest at disbursement').check()
+  await field(page, 'Sunday').check()
+  await field(page, 'Allow staff to choose the principal and interest split').uncheck()
+  await click(page, 'Create product')
+  const card = page.locator('.product').filter({ hasText: '100 days' })
+  await expect(card).toBeVisible()
+  await page.reload()
+  await card.getByRole('button', { name: 'Edit product' }).click()
+  await expect(field(page, 'Sunday')).toBeChecked()
+  await expect(
+    field(page, 'Allow staff to choose the principal and interest split'),
+  ).not.toBeChecked()
+  await page.keyboard.press('Escape')
+  await card.getByRole('button', { name: 'New loan' }).click()
+  await field(page, 'Principal (₹)').fill('10000')
+  await expect(page.getByRole('dialog')).toContainText('9,000')
+})

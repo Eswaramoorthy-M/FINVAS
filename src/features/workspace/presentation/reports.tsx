@@ -2,7 +2,7 @@ import { formatMoney } from '@/i18n/format'
 import { useState } from 'react'
 import { Download, Printer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { advance, today, fromPaise, sum, OWNER } from '../domain/book'
+import { advance, today, fromPaise, sum, OWNER, netCash, frequencies } from '../domain/book'
 import { useDesk } from './context'
 import { Table, Directory, Title, Summary, Pick, Tabs, copy, money, dateLabel } from './ui'
 function download(name: string, headers: string[], rows: string[][]) {
@@ -25,6 +25,7 @@ export function Reports() {
   const [who, staff] = useState('All'),
     [customer, choose] = useState('All'),
     [product, select] = useState('All')
+  const [frequency, setFrequency] = useState('All')
   const [mode, set] = useState(path === 'ledger' ? 'All' : 'Payments')
   const audit = path === 'audit',
     ledger = path === 'ledger'
@@ -33,7 +34,8 @@ export function Reports() {
   const matching = positions.filter(
     (p) =>
       (customer === 'All' || p.borrower.id === customer) &&
-      (product === 'All' || p.loan.terms.id === product),
+      (product === 'All' || p.loan.terms.id === product) &&
+      (frequency === 'All' || p.loan.terms.frequency === frequency),
   )
   const issued = matching.filter((p) => p.loan.issued && filter(p.loan.issued))
   const transactions = matching
@@ -52,9 +54,18 @@ export function Reports() {
             reference: r.id,
             by: r.collectorName ?? person(r.agent),
             method: r.method,
+            frequency: p.loan.terms.frequency,
+            base: r.principalPaid,
+            fee: r.interestPaid,
+            upfront: 0,
           }
           return [
-            { ...row, kind: 'Payments', date: r.date, amount: r.amount },
+            {
+              ...row,
+              kind: r.method === 'Renewal' ? 'Renewal' : 'Payments',
+              date: r.date,
+              amount: r.amount,
+            },
             ...(r.reversedOn
               ? [{ ...row, kind: 'Reversals', date: r.reversedOn, amount: -r.amount }]
               : []),
@@ -62,6 +73,7 @@ export function Reports() {
         }),
     )
     .filter((r) => filter(r.date))
+  const cash = transactions.filter((r) => r.method !== 'Renewal')
   const entries = [
     ...transactions,
     ...(!collector && who === 'All'
@@ -73,7 +85,11 @@ export function Reports() {
           by: person(OWNER),
           date: loan.issued!,
           method: loan.method!,
-          amount: -loan.principal,
+          amount: -netCash(loan),
+          frequency: loan.terms.frequency,
+          base: undefined,
+          fee: undefined,
+          upfront: loan.upfront ?? 0,
         }))
       : []),
   ]
@@ -84,7 +100,19 @@ export function Reports() {
     ? ['Date', 'Staff', 'Activity', 'Details']
     : platform
       ? ['Company', 'Customers', 'Active loans', 'Outstanding', 'Collected']
-      : ['Date', 'Reference', 'Customer', 'Activity', 'Staff', 'Method', 'Amount']
+      : [
+          'Date',
+          'Reference',
+          'Customer',
+          'Activity',
+          'Staff',
+          'Method',
+          'Amount',
+          'Frequency',
+          'Principal',
+          'Interest',
+          'Deducted upfront',
+        ]
   const rows = audit
     ? data.events
         .filter((e) => filter(today(new Date(e.at))))
@@ -110,8 +138,17 @@ export function Reports() {
           r.by,
           copy(r.method),
           fromPaise(r.amount),
+          copy(r.frequency),
+          r.base === undefined ? '' : fromPaise(Math.sign(r.amount) * r.base),
+          r.fee === undefined ? '' : fromPaise(Math.sign(r.amount) * r.fee),
+          r.upfront ? fromPaise(r.upfront) : '',
         ])
-  const categories = ['All', 'Payments', 'Reversals', ...(!collector ? ['Disbursements'] : [])]
+  const categories = [
+    'All',
+    'Payments',
+    'Reversals',
+    ...(!collector ? ['Disbursements', 'Renewal'] : []),
+  ]
   const platformReport = platform && !audit
   const [q, setQ] = useState('')
   const csvRows = rows.filter((row) => row.join(' ').toLowerCase().includes(q.trim().toLowerCase()))
@@ -160,6 +197,12 @@ export function Reports() {
           </label>
           {!audit && (
             <>
+              <Pick
+                label="Frequency"
+                value={frequency}
+                onChange={setFrequency}
+                options={[['All', copy('All frequencies')], ...frequencies]}
+              />
               <Pick
                 label="Customer"
                 value={customer}
@@ -210,9 +253,21 @@ export function Reports() {
                   ['Collected', money(sum(companies, (r) => r.collected))],
                 ]
               : [
-                  ['Collected', money(sum(transactions, (r) => Math.max(0, r.amount)))],
-                  ['Reversals', money(-sum(transactions, (r) => Math.min(0, r.amount)))],
-                  ['Net collections', money(sum(transactions, (r) => r.amount))],
+                  ['Collected', money(sum(cash, (r) => Math.max(0, r.amount)))],
+                  ['Reversals', money(-sum(cash, (r) => Math.min(0, r.amount)))],
+                  ['Net collections', money(sum(cash, (r) => r.amount))],
+                  [
+                    'Principal recovered',
+                    cash.some((r) => r.base === undefined)
+                      ? '—'
+                      : money(sum(cash, (r) => Math.sign(r.amount) * (r.base ?? 0))),
+                  ],
+                  [
+                    'Interest collected',
+                    cash.some((r) => r.fee === undefined)
+                      ? '—'
+                      : money(sum(cash, (r) => Math.sign(r.amount) * (r.fee ?? 0))),
+                  ],
                 ]
           }
         />
@@ -237,7 +292,7 @@ export function Reports() {
                 </button>
               )
             if (i === 0) return dateLabel(v)
-            if (i === 6) return formatMoney(v).replace(/\.00$/, '')
+            if ((i === 6 || i >= 8) && v) return formatMoney(v).replace(/\.00$/, '')
             return v
           })
         }

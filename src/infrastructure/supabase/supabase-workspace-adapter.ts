@@ -14,7 +14,30 @@ import type { Json } from './database.types'
 const s = z.string(),
   n = z.int(),
   bool = z.boolean()
+const policy = z.object({
+  rounding: z.enum(['paise', 'rupee']),
+  repayment: z.enum(['installments', 'interest_only', 'flexible']),
+  ratePeriod: z.enum(['term', 'cycle']),
+  basis: z.enum(['flat', 'reducing']),
+  upfront: bool,
+  allocation: z.enum(['principal', 'interest']),
+  manualSplit: bool,
+  partial: bool,
+  advance: bool,
+  settlement: z.enum(['disabled', 'full', 'due_only']),
+  renewal: z.enum(['disabled', 'separate', 'offset']),
+  missed: z.enum(['carry', 'extend']),
+  grace: n,
+  offset: n,
+  weekday: n,
+  monthDay: n,
+  excluded: z.array(n),
+  holidays: z.array(s),
+  minimum: n,
+  maximum: n,
+})
 const product = z.object({
+  policy: policy.optional(),
   id: s,
   name: s,
   frequency: z.enum(frequencies),
@@ -24,9 +47,17 @@ const product = z.object({
   version: n,
   active: bool,
 })
-const installment = z.object({ date: s, base: n, fee: n })
+const installment = z.object({
+  date: s,
+  base: n,
+  fee: n,
+  paidBase: n.optional(),
+  paidFee: n.optional(),
+})
 const preview = z.object({
   interest: n,
+  upfront: n.optional(),
+  payoff: n.optional(),
   rows: z.array(installment.extend({ number: n, amount: n })),
 })
 const workspace = z.object({
@@ -62,6 +93,13 @@ const workspace = z.object({
       terms: product,
       stage: z.enum(['Draft', 'Approved', 'Active', 'Cancelled']),
       received: n,
+      revision: n.optional(),
+      upfront: n.optional(),
+      payoff: n.optional(),
+      previous: s.optional(),
+      visits: z
+        .array(z.object({ date: s, reason: s, extended: bool, followUp: s.optional() }))
+        .optional(),
       installments: z.array(installment).optional(),
       issued: s.optional(),
       method: s.optional(),
@@ -79,6 +117,9 @@ const workspace = z.object({
       reference: s,
       note: s,
       balance: n,
+      principalPaid: n.optional(),
+      interestPaid: n.optional(),
+      mode: z.enum(['auto', 'principal', 'interest', 'both', 'settle']).optional(),
       status: z.enum(['Posted', 'Requested', 'Declined', 'Reversed']),
       reason: s.optional(),
       reversedOn: s.optional(),
@@ -108,6 +149,12 @@ const safeMessages = [
   'Invalid transition',
   'Inactive collector',
   'Check correction',
+  'Check product rules',
+  'Deduction must be less than principal',
+  'No installment due',
+  'Reverse later activity first',
+  'Review the pending correction first',
+  'Payment does not match product rules',
 ]
 export class SupabaseWorkspaceAdapter implements WorkspacePort {
   constructor(private db: Client) {}
@@ -125,7 +172,13 @@ export class SupabaseWorkspaceAdapter implements WorkspacePort {
     const { data, error } = await this.db.rpc('workspace_command', {
       t: tenant!,
       op,
-      b: { ...body, rules: 'development-flat-v1' },
+      b: {
+        ...body,
+        rules:
+          body.policy || body.revision !== undefined || op === 'visit'
+            ? 'development-vatti-v2'
+            : 'development-flat-v1',
+      },
       request,
     })
     if (error)

@@ -200,7 +200,7 @@ export default function StaffWorkspace({
           await cloud.refresh()
           retry.current = { body: '', key: '' }
           close()
-          if (result.id && ['draft', 'approve', 'cancel', 'issue'].includes(command.op))
+          if (result.id && ['draft', 'approve', 'cancel', 'issue', 'visit'].includes(command.op))
             open('loan', result.id)
           if (result.id && ['collect', 'request', 'reverse', 'decline'].includes(command.op))
             open('receipt', result.id)

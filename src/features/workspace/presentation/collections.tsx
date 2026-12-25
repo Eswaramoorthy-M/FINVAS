@@ -1,11 +1,14 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Printer, HandCoins } from 'lucide-react'
-import { fromPaise, methods, sum, toPaise } from '../domain/book'
+import { allocate, settlement, unpaidFee, unpaidBase } from '../domain/vatti'
+import type { PayMode } from '../domain/vatti'
+import { fromPaise, methods, sum, toPaise, frequencies } from '../domain/book'
 import type { Position, Payment } from '../domain/book'
-import { correct, postPayment } from '../application/operations'
+import { correct, postPayment, visit } from '../application/operations'
 import { useDesk } from './context'
 import {
+  Pick,
   Person,
   Status,
   Title,
@@ -27,10 +30,18 @@ import {
 export function Collections() {
   const { path, positions, open, person, day } = useDesk()
   const [filter, set] = useState('Due now')
+  const [frequency, setFrequency] = useState('All')
+  const [area, setArea] = useState('')
   if (path === 'payments' || path === 'corrections')
     return <Payments corrections={path === 'corrections'} />
   const overdue = path === 'overdue'
-  const active = positions.filter((p) => p.loan.stage === 'Active' && p.balance)
+  const active = positions.filter(
+    (p) =>
+      p.loan.stage === 'Active' &&
+      p.balance &&
+      (frequency === 'All' || p.loan.terms.frequency === frequency) &&
+      (!area || p.borrower.area === area),
+  )
   const loans = active
     .filter((p) =>
       overdue
@@ -55,7 +66,7 @@ export function Collections() {
         ]}
       />
       <Directory
-        key={filter}
+        key={filter + frequency + area}
         items={loans}
         headers={['Customer', 'Due date', 'Collector', 'Due now', 'Outstanding', 'Status', '']}
         search={(p) =>
@@ -64,7 +75,16 @@ export function Collections() {
         row={(p) => [
           <Person
             name={p.borrower.name}
-            sub={p.loan.id + ' · ' + p.borrower.area}
+            sub={[
+              p.loan.id,
+              copy(p.loan.terms.frequency),
+              p.borrower.area,
+              p.loan.visits?.[0]?.followUp
+                ? copy('Follow-up') + ' ' + dateLabel(p.loan.visits[0].followUp)
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
             onClick={() => open('loan', p.loan.id)}
           />,
           dateLabel(p.next!.date),
@@ -72,12 +92,37 @@ export function Collections() {
           <b>{money(p.due)}</b>,
           money(p.balance),
           <Status value={p.next!.state} />,
-          <Button size="sm" onClick={() => open('collect', p.loan.id)}>
-            <HandCoins />
-            {copy('Collect')}
-          </Button>,
+          <div className="actions">
+            <Button size="sm" onClick={() => open('collect', p.loan.id)}>
+              <HandCoins />
+              {copy('Collect')}
+            </Button>
+            {p.loan.terms.policy && p.due > 0 && (
+              <Button size="sm" variant="outline" onClick={() => open('visit', p.loan.id)}>
+                {copy('Not paid')}
+              </Button>
+            )}
+          </div>,
         ]}
-      />
+      >
+        <Pick
+          label="Frequency"
+          value={frequency}
+          onChange={setFrequency}
+          options={[['All', copy('All frequencies')], ...frequencies]}
+        />
+        <Pick
+          label="Area"
+          value={area}
+          onChange={setArea}
+          options={[
+            ['', copy('All areas')],
+            ...Array.from(new Set(positions.map((x) => x.borrower.area)))
+              .sort()
+              .map((a): [string, string] => [a, a]),
+          ]}
+        />
+      </Directory>
     </>
   )
 }
@@ -123,24 +168,49 @@ function Payments({ corrections }: { corrections: boolean }) {
   )
 }
 function Collect({ p }: { p: Position }) {
-  const { day, role, open, change } = useDesk()
-  const [amount, set] = useState(fromPaise(p.due || p.next!.remaining))
+  const { day, role, open, change, owner } = useDesk()
+  const policy = p.loan.terms.policy
+  const [mode, setMode] = useState<PayMode>('auto')
+  const [asal, setAsal] = useState('')
+  const split = { mode, principal: mode === 'both' ? toPaise(asal) : undefined }
+  const eligible = (row: Position['rows'][number]) => row.date <= day || policy?.advance
+  const baseLimit = sum(p.rows, (r) =>
+    eligible(r) || policy?.repayment === 'flexible' ? unpaidBase(r) : 0,
+  )
+  const interestLimit = sum(p.rows, (r) =>
+    eligible(r) && (r.date <= day || policy?.basis !== 'reducing') ? unpaidFee(r) : 0,
+  )
+  const dueInterest = sum(p.rows, (r) => (r.date <= day ? unpaidFee(r) : 0))
+  const duePrincipal = sum(p.rows, (r) => (r.date <= day ? unpaidBase(r) : 0))
+  const suggested =
+    p.due || (!policy ? p.next!.remaining : Math.min(p.next!.remaining, baseLimit + interestLimit))
+  const [amount, set] = useState(fromPaise(suggested))
   const [method, choose] = useState<string>('Cash')
   const [review, show] = useState(false)
   const [date, when] = useState(day)
   const [reference, ref] = useState('')
   const [note, edit] = useState('')
   const amountPaid = toPaise(amount)
-  const valid = amountPaid > 0 && amountPaid <= p.balance
+  const calculate = () => {
+    try {
+      return allocate(p.rows, p.loan.terms, date, amountPaid, split, owner)
+    } catch {
+      return undefined
+    }
+  }
+  const projection = policy ? calculate() : undefined
+  const valid = amountPaid > 0 && amountPaid <= p.balance && (!policy || !!projection)
   let left = amountPaid
-  const allocations = p.rows
-    .filter((r) => r.remaining)
-    .map((r) => {
-      const allocated = Math.min(left, r.remaining)
-      left -= allocated
-      return { ...r, allocated }
-    })
-    .filter((r) => r.allocated > 0)
+  const allocations =
+    projection?.changes ??
+    p.rows
+      .filter((r) => r.remaining)
+      .map((r) => {
+        const allocated = Math.min(left, r.remaining)
+        left -= allocated
+        return { ...r, allocated }
+      })
+      .filter((r) => r.allocated > 0)
   return (
     <Dialog
       title={review ? 'Confirm payment' : 'Record payment'}
@@ -164,6 +234,7 @@ function Collect({ p }: { p: Position }) {
                 role,
                 { amount: amountPaid, date, method, reference, note },
                 day,
+                split,
               ).id
             },
             {
@@ -175,6 +246,7 @@ function Collect({ p }: { p: Position }) {
               reference,
               note,
               expected: p.balance,
+              ...(policy ? { ...split, revision: p.loan.revision } : {}),
             },
           )
         )
@@ -189,7 +261,14 @@ function Collect({ p }: { p: Position }) {
               ['Amount', money(amountPaid)],
               ['Method', copy(method)],
               ['Payment date', dateLabel(date)],
-              ['New balance', money(p.balance - amountPaid)],
+              ...(projection
+                ? ([
+                    ['Principal', money(projection.principal)],
+                    ['Interest', money(projection.interest)],
+                    ['Interest adjustment', money(projection.balance + amountPaid - p.balance)],
+                  ] as [string, string][])
+                : []),
+              ['New balance', money(projection?.balance ?? p.balance - amountPaid)],
               ['Reference', reference],
               ['Note', note],
             ]}
@@ -198,9 +277,7 @@ function Collect({ p }: { p: Position }) {
             headers={['Installment', 'Due date', 'Applied']}
             rows={allocations.map((r) => [r.number, dateLabel(r.date), money(r.allocated)])}
           />
-          <p className="demo-note">
-            {copy('Demo only · Oldest installments first. No real transfer.')}
-          </p>
+          <p className="demo-note">{copy('Simulation only. No money is transferred.')}</p>
           <Button type="button" variant="outline" onClick={() => show(false)}>
             {copy('Edit payment')}
           </Button>
@@ -210,10 +287,62 @@ function Collect({ p }: { p: Position }) {
           <Facts
             items={[
               ['Due now', money(p.due)],
+              ['Principal due', money(duePrincipal)],
+              ['Interest due', money(dueInterest)],
+              ['Principal outstanding', money(p.principalLeft)],
+              ['Interest outstanding', money(p.interestLeft)],
               ['Outstanding', money(p.balance)],
             ]}
           />
+          {policy && (
+            <SelectField
+              label="Payment type"
+              value={mode}
+              onChange={(e) => {
+                const next = e.target.value as PayMode
+                setMode(next)
+                set(
+                  fromPaise(
+                    next === 'settle'
+                      ? settlement(p.rows, policy, day)
+                      : next === 'principal'
+                        ? duePrincipal || baseLimit
+                        : next === 'interest'
+                          ? dueInterest || interestLimit
+                          : suggested,
+                  ),
+                )
+                setAsal('')
+              }}
+              options={
+                [
+                  ['auto', copy('Scheduled payment')],
+                  ...(policy.partial && policy.manualSplit && baseLimit
+                    ? [['principal', copy('Principal only')]]
+                    : []),
+                  ...(policy.partial && policy.manualSplit && interestLimit
+                    ? [['interest', copy('Interest only')]]
+                    : []),
+                  ...(policy.partial && policy.manualSplit && baseLimit && interestLimit
+                    ? [['both', copy('Principal and interest')]]
+                    : []),
+                  ...(owner && policy.settlement !== 'disabled'
+                    ? [['settle', copy('Settlement')]]
+                    : []),
+                ] as [string, string][]
+              }
+            />
+          )}
+          {mode === 'both' && (
+            <TextField
+              label="Principal portion (₹)"
+              inputMode="decimal"
+              value={asal}
+              onChange={(e) => setAsal(e.target.value)}
+            />
+          )}
           <TextField
+            readOnly={mode === 'settle'}
             label="Amount (₹)"
             inputMode="decimal"
             value={amount}
@@ -221,14 +350,21 @@ function Collect({ p }: { p: Position }) {
           />
           {!valid && (
             <p className="error" role="alert">
-              {copy('Enter an amount within the outstanding balance.')}
+              {copy(
+                policy && mode !== 'settle' && !baseLimit && !interestLimit
+                  ? 'No installment due'
+                  : policy && amountPaid <= p.balance
+                    ? 'Payment does not match product rules'
+                    : 'Enter an amount within the outstanding balance.',
+              )}
             </p>
           )}
           <div className="fields">
             <TextField
               label="Payment date"
               type="date"
-              min={p.loan.issued}
+              min={policy ? day : p.loan.issued}
+              readOnly={!!policy}
               max={day}
               value={date}
               onChange={(e) => when(e.target.value)}
@@ -261,6 +397,55 @@ export function CollectionForms() {
   const { popup, positions, data, day, company, role, owner, agent, person, change, open, remote } =
     useDesk()
   const { kind, id } = popup!
+  if (kind === 'visit') {
+    const pos = positions.find((x) => x.loan.id === id)
+    if (!pos?.loan.terms.policy || !pos.due) return null
+    const l = pos.loan
+    const canExtend =
+      l.terms.policy!.missed === 'extend' && !l.visits?.some((v) => v.date === day && v.extended)
+    return (
+      <Dialog
+        title="Not paid"
+        submit="Save visit"
+        onSave={(form) => {
+          const reason = required(form, 'reason'),
+            followUp = value(form, 'follow') || undefined,
+            extend = value(form, 'extend') === 'yes'
+          if (
+            change(
+              'Visit recorded',
+              l.id,
+              (b) =>
+                visit(
+                  b.loans.find((x) => x.id === l.id)!,
+                  day,
+                  reason,
+                  followUp,
+                  extend,
+                ),
+              { op: 'visit', id: l.id, revision: l.revision ?? 0, reason, followUp, extend },
+            )
+          )
+            open('loan', l.id)
+        }}
+      >
+        <Person name={pos.borrower.name} sub={l.id + ' · ' + money(pos.due)} />
+        <TextField name="reason" label="Reason" />
+        <TextField name="follow" label="Follow-up" type="date" min={day} required={false} />
+        {canExtend && (
+          <SelectField
+            name="extend"
+            label="Missed collection"
+            options={[
+              ['no', copy('Carry unpaid amount forward')],
+              ['yes', copy('Move unpaid schedule one period')],
+            ]}
+          />
+        )}
+        <p>{copy('No payment or additional interest will be recorded.')}</p>
+      </Dialog>
+    )
+  }
   if (kind === 'collect') {
     const p = positions.find((p) => p.loan.id === id)
     return p?.balance && p.loan.issued ? <Collect p={p} /> : null
@@ -292,6 +477,12 @@ export function CollectionForms() {
               ['Payment date', dateLabel(pay.date)],
               ['Method', copy(pay.method)],
               ['Collected by', pay.collectorName ?? person(pay.agent)],
+              ...(pay.principalPaid === undefined
+                ? []
+                : ([
+                    ['Principal', money(pay.principalPaid)],
+                    ['Interest', money(pay.interestPaid ?? 0)],
+                  ] as [string, string][])),
               ['Balance at issue', money(pay.balance)],
               ['Reference', pay.reference],
               ['Note', pay.note],
@@ -310,11 +501,13 @@ export function CollectionForms() {
             <Printer />
             {copy('Print receipt')}
           </Button>
-          {pay.status === 'Posted' && (owner || agent === pay.agent) && (
-            <Button variant="outline" onClick={() => open('request', pay.id)}>
-              {copy('Request correction')}
-            </Button>
-          )}
+          {pay.method !== 'Renewal' &&
+            pay.status === 'Posted' &&
+            (owner || agent === pay.agent) && (
+              <Button variant="outline" onClick={() => open('request', pay.id)}>
+                {copy('Request correction')}
+              </Button>
+            )}
           {owner && pay.status === 'Requested' && (
             <>
               <Button variant="destructive" onClick={() => open('reverse', pay.id)}>
@@ -357,7 +550,7 @@ export function CollectionForms() {
     >
       <Person name={loan.borrower.name} sub={pay.id + ' · ' + money(pay.amount)} />
       {kind === 'request' ? <TextField label="Reason" name="reason" /> : <p>{pay.reason}</p>}
-      {kind === 'reverse' && (
+      {kind === 'reverse' && !loan.loan.terms.policy && (
         <p>
           {copy('New balance')} · {money(loan.balance + pay.amount)}
         </p>

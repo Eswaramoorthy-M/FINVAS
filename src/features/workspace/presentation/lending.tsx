@@ -2,10 +2,11 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { Plus, ArrowUpRight, Layers3 } from 'lucide-react'
-import type { Loan, Product, Frequency, Position } from '../domain/book'
+import type { Loan, Product, Position } from '../domain/book'
 import {
   advance,
   frequencies,
+  netCash,
   methods,
   fromPaise,
   interest,
@@ -14,7 +15,9 @@ import {
   sum,
   toPaise,
 } from '../domain/book'
-import { transition } from '../application/operations'
+import { ProductForm, rateLabel, repaymentNames } from './product-form'
+import { plan, settlement } from '../domain/vatti'
+import { transition, applyRenewal } from '../application/operations'
 import { useDesk } from './context'
 import {
   Title,
@@ -33,11 +36,9 @@ import {
   dateLabel,
   money,
   value,
-  required,
 } from './ui'
 
-const rule =
-  'Demo only · Flat interest for the full term. Rounding differences go to the final installment. No fees or holiday shifts.'
+const rule = 'Development only. Review all terms before approval.'
 const term = (p: Product) =>
   p.count + ' × ' + (p.frequency === 'Custom' ? p.interval + ' ' + copy('Days') : copy(p.frequency))
 export function Lending() {
@@ -69,7 +70,16 @@ export function Lending() {
               <Facts
                 items={[
                   ['Repayments', term(p)],
-                  ['Flat rate', fromPaise(p.rate) + '%'],
+                  [
+                    rateLabel(p),
+                    fromPaise(p.rate) +
+                      '% · ' +
+                      copy(p.policy?.basis === 'reducing' ? 'Reducing balance' : 'Flat rate'),
+                  ],
+                  ['Repayment type', copy(repaymentNames[p.policy?.repayment ?? 'installments'])],
+                  ...(p.policy?.upfront
+                    ? [['Interest', copy('Deducted upfront')] as [string, string]]
+                    : []),
                   [
                     'Active loans',
                     positions.filter(
@@ -126,7 +136,7 @@ export function Lending() {
                   'Approved',
                   money(sum(loans, (p) => (p.status === 'Approved' ? p.loan.principal : 0))),
                 ],
-                ['Disbursed', money(sum(loans, (p) => (p.loan.issued ? p.loan.principal : 0)))],
+                ['Disbursed', money(sum(loans, (p) => (p.loan.issued ? netCash(p.loan) : 0)))],
               ]
             : [
                 [
@@ -178,8 +188,12 @@ function Schedule() {
   const { positions, open, day } = useDesk()
   const [date, setDate] = useState(day)
   const [filter, set] = useState('All')
+  const [frequency, select] = useState('All')
   const rows = positions
-    .filter((p) => p.loan.stage === 'Active')
+    .filter(
+      (p) =>
+        p.loan.stage === 'Active' && (frequency === 'All' || p.loan.terms.frequency === frequency),
+    )
     .flatMap((p) => p.rows.map((r) => ({ p, r })))
     .filter(({ r }) => (!date || r.date === date) && (filter === 'All' || r.state === filter))
     .sort((a, b) => a.r.date.localeCompare(b.r.date))
@@ -201,7 +215,7 @@ function Schedule() {
       />
       <Directory
         items={rows}
-        key={date + filter}
+        key={date + filter + frequency}
         headers={['Customer', 'Due date', 'Installment', 'Amount', 'Remaining', 'Status', '']}
         search={(x) => x.p.loan.id + ' ' + x.p.borrower.name}
         row={({ p, r }) => [
@@ -223,95 +237,19 @@ function Schedule() {
           onChange={(e) => setDate(e.target.value)}
         />
         <Pick
+          label="Frequency"
+          value={frequency}
+          onChange={select}
+          options={[['All', copy('All frequencies')], ...frequencies]}
+        />
+        <Pick
           label="Status"
-          options={['All', 'Due today', 'Overdue', 'Paid', 'Partial', 'Upcoming']}
+          options={['All', 'Due today', 'Overdue', 'Paid', 'Partial', 'Grace period', 'Upcoming']}
           value={filter}
           onChange={set}
         />
       </Directory>
     </>
-  )
-}
-function ProductForm() {
-  const { popup, data, change } = useDesk()
-  const p = data.products.find((x) => x.id === popup!.id)
-  const [freq, set] = useState<Frequency>(p?.frequency ?? 'Daily')
-  return (
-    <Dialog
-      title={p ? 'Edit product' : 'New product'}
-      submit={p ? 'Save version' : 'Create product'}
-      onSave={(f) => {
-        const product: Product = {
-          name: required(f, 'name'),
-          frequency: freq,
-          count: Number(value(f, 'count')),
-          rate: toPaise(value(f, 'rate')),
-          interval: freq === 'Custom' ? Number(value(f, 'interval')) : freq === 'Weekly' ? 7 : 1,
-          id: p?.id ?? serial('PR', data.products.length + 1),
-          version: (p?.version ?? 0) + 1,
-          active: value(f, 'status') === 'Active',
-        }
-        if (
-          !Number.isInteger(product.count) ||
-          product.count < 1 ||
-          product.count > 365 ||
-          !Number.isInteger(product.interval) ||
-          product.interval < 1
-        )
-          throw new Error('Check the schedule')
-        change(
-          p ? 'Product version saved' : 'Product created',
-          product.name,
-          (b) => {
-            if (p) b.products[b.products.findIndex((x) => x.id === p.id)] = product
-            else b.products.push(product)
-          },
-          { op: 'product', ...product, id: p?.id },
-        )
-      }}
-    >
-      <TextField label="Product name" name="name" defaultValue={p?.name} />
-      <div className="fields">
-        <SelectField
-          label="Frequency"
-          options={[...frequencies]}
-          value={freq}
-          onChange={(e) => set(e.target.value as Frequency)}
-        />
-        <TextField
-          label="Installments"
-          type="number"
-          min={1}
-          max={365}
-          name="count"
-          defaultValue={p?.count}
-        />
-        {freq === 'Custom' && (
-          <TextField
-            label="Interval in days"
-            name="interval"
-            type="number"
-            min={1}
-            max={365}
-            defaultValue={p?.interval}
-          />
-        )}
-        <TextField
-          label="Flat rate per term (%)"
-          name="rate"
-          inputMode="decimal"
-          pattern="[0-9]{1,3}([.][0-9]{1,2})?"
-          defaultValue={p ? fromPaise(p.rate) : ''}
-        />
-        <SelectField
-          label="Status"
-          name="status"
-          options={['Active', 'Suspended']}
-          defaultValue={p && !p.active ? 'Suspended' : 'Active'}
-        />
-      </div>
-      <p className="demo-note">{copy(rule)}</p>
-    </Dialog>
   )
 }
 function Installments({
@@ -346,16 +284,29 @@ function Installments({
   )
 }
 function NewLoan() {
-  const { data, day, change, open, popup, remote, company } = useDesk()
-  const products = data.products.filter((p) => p.active)
+  const { data, day, change, open, popup, remote, company, positions } = useDesk()
+  const old = popup?.kind === 'renew' ? positions.find((x) => x.loan.id === popup.id) : undefined
+  const products = data.products.filter((p) => p.active && (!old || p.policy))
   const [product, setProduct] = useState(products.find((p) => p.id === popup?.id) ?? products[0])
-  const [customer, select] = useState(data.customers.find((c) => c.id === popup?.id)?.id ?? '')
+  const [customer, select] = useState(
+    old?.loan.customer ?? data.customers.find((c) => c.id === popup?.id)?.id ?? '',
+  )
   const [amount, setAmount] = useState('')
-  const [first, setFirst] = useState(advance(day, 1))
+  const [first, setFirst] = useState(advance(day, product?.policy?.offset ?? 1))
   const principal = toPaise(amount)
   const valid =
     !!product && !!first && first >= day && principal >= product.count && principal <= 99999999900
-  const input = { product: product?.id ?? '', version: product?.version ?? 0, principal, first }
+  const payoff =
+    old?.loan.terms.policy?.renewal === 'offset'
+      ? settlement(old.rows, old.loan.terms.policy, day)
+      : 0
+  const input = {
+    product: product?.id ?? '',
+    version: product?.version ?? 0,
+    principal,
+    first,
+    ...(old ? { previous: old.loan.id, customer, payoff } : {}),
+  }
   const preview = useQuery({
     queryKey: ['schedule-preview', company.id, input],
     queryFn: () => remote!.preview(company.id, input),
@@ -377,14 +328,32 @@ function NewLoan() {
     principal,
     first,
   }
-  const rows = remote ? preview.data?.rows : valid ? schedule(loan, 0, day) : []
+  let warning = ''
+  if (valid && product.policy && !remote) {
+    try {
+      const sample = plan(product, principal, first)
+      loan.installments = sample.rows
+      loan.upfront = sample.upfront
+      loan.revision = 0
+      if (old) {
+        loan.previous = old.loan.id
+        loan.payoff = payoff
+      }
+      if (netCash(loan) <= 0) warning = 'Deduction must be less than principal'
+    } catch (e) {
+      warning = e instanceof Error ? e.message : 'Check product rules'
+    }
+  }
+  const upfront = preview.data?.upfront ?? loan.upfront ?? 0
+  const offset = preview.data?.payoff ?? payoff
+  const rows = remote ? preview.data?.rows : valid && !warning ? schedule(loan, 0, day) : undefined
   const charge = preview.data?.interest ?? interest(loan)
   return (
     <Dialog
       wide
-      title="New loan"
+      title={old ? 'Renew loan' : 'New loan'}
       submit="Save draft"
-      disabled={!valid || !customer || !rows}
+      disabled={!valid || !customer || !rows || offset !== payoff}
       onSave={() => {
         if (
           change('Draft created', loan.id, (b) => b.loans.unshift(loan), {
@@ -399,6 +368,7 @@ function NewLoan() {
       <div className="fields">
         <SelectField
           label="Customer"
+          disabled={!!old}
           value={customer}
           onChange={(e) => select(e.target.value)}
           options={[
@@ -409,7 +379,11 @@ function NewLoan() {
         <SelectField
           label="Product"
           value={product.id}
-          onChange={(e) => setProduct(products.find((p) => p.id === e.target.value))}
+          onChange={(e) => {
+            const next = products.find((p) => p.id === e.target.value)
+            setProduct(next)
+            setFirst(advance(day, next?.policy?.offset ?? 1))
+          }}
           options={products.map((p) => [p.id, p.name + ' · v' + p.version])}
         />
         <TextField
@@ -420,7 +394,11 @@ function NewLoan() {
           onChange={(e) => setAmount(e.target.value.replaceAll(',', ''))}
         />
         <TextField
-          label="First due date"
+          label={
+            product.policy?.monthDay || product.policy?.weekday
+              ? 'First eligible date'
+              : 'First due date'
+          }
           type="date"
           min={day}
           value={first}
@@ -428,20 +406,31 @@ function NewLoan() {
         />
       </div>
       <p>
-        {term(product)} · {fromPaise(product.rate)}% · {copy('Flat rate')}
+        {term(product)} · {fromPaise(product.rate)}% · {copy(rateLabel(product))} ·{' '}
+        {copy(repaymentNames[product.policy?.repayment ?? 'installments'])}
       </p>
       <p className="demo-note">{copy(rule)}</p>
       {valid && !rows ? (
-        <p role="status">{copy(preview.isError ? 'Check amount and date' : 'Loading')}</p>
+        <p role="status">{copy(warning || preview.error?.message || 'Loading')}</p>
       ) : valid && rows ? (
         <>
           <Summary
             items={[
               ['Principal', money(principal)],
               ['Interest', money(charge)],
+              ['Deducted upfront', money(upfront)],
+              ['Previous settlement', money(offset)],
+              ['Net disbursement', money(principal - upfront - offset)],
               ['Total repayable', money(principal + charge)],
             ]}
           />
+          {old && (
+            <p>
+              {copy('Renewal')} · {old.loan.id} ·{' '}
+              {copy(offset ? 'Deduct previous settlement' : 'Keep both loans open')}
+            </p>
+          )}
+          {offset !== payoff && <p role="alert">{copy('Check amount and date')}</p>}
           <h3>{copy('Schedule preview')}</h3>
           <Installments rows={rows} preview />
         </>
@@ -470,6 +459,15 @@ function Detail({ p }: { p: Position }) {
               </Button>
             </>
           )}
+          {owner &&
+            l.stage === 'Active' &&
+            p.balance > 0 &&
+            l.terms.policy &&
+            l.terms.policy.renewal !== 'disabled' && (
+              <Button variant="outline" onClick={() => open('renew', l.id)}>
+                {copy('Renew loan')}
+              </Button>
+            )}
           {l.stage === 'Active' && p.balance > 0 && (
             <Button onClick={() => open('collect', l.id)}>{copy('Collect payment')}</Button>
           )}
@@ -480,7 +478,17 @@ function Detail({ p }: { p: Position }) {
           ['Product', l.terms.name + ' · v' + l.terms.version],
           ['Repayments', term(l.terms)],
           ['Principal', money(l.principal)],
-          ['Interest', money(interest(l)) + ' · ' + fromPaise(l.terms.rate) + '%'],
+          [
+            'Interest',
+            money(interest(l)) + ' · ' + fromPaise(l.terms.rate) + '% ' + copy(rateLabel(l.terms)),
+          ],
+          ['Principal outstanding', money(p.principalLeft)],
+          ['Interest outstanding', money(p.interestLeft)],
+          ['Deducted upfront', money(l.upfront ?? 0)],
+          ['Net disbursement', money(netCash(l))],
+          ...(l.previous
+            ? [['Renewal', l.previous + ' · ' + money(l.payoff ?? 0)] as [string, string]]
+            : []),
           ['Total repayable', money(l.principal + interest(l))],
           ['Outstanding', l.issued ? money(p.balance) : '—'],
           [
@@ -490,6 +498,17 @@ function Detail({ p }: { p: Position }) {
           ['Next due date', dateLabel(p.next?.date ?? '')],
         ]}
       />
+      {!!l.visits?.length && (
+        <Table
+          headers={['Date', 'Reason', 'Follow-up', 'Extended']}
+          rows={l.visits.map((v) => [
+            dateLabel(v.date),
+            v.reason,
+            v.followUp ? dateLabel(v.followUp) : '—',
+            v.extended ? '✓' : '—',
+          ])}
+        />
+      )}
       <Tabs value={tab} onChange={set} options={['Schedule', 'Payments']} />
       {tab === 'Schedule' ? (
         <Installments rows={p.rows} preview={!l.issued} />
@@ -515,7 +534,7 @@ export function LoanForms() {
   const { popup, positions, day, open, owner, change } = useDesk()
   const { kind, id } = popup!
   if (kind === 'product' && owner) return <ProductForm />
-  if (kind === 'new-loan' && owner) return <NewLoan />
+  if ((kind === 'new-loan' || kind === 'renew') && owner) return <NewLoan />
   const p = positions.find((p) => p.loan.id === id)
   if (!p) return null
   if (kind === 'loan') return <Detail p={p} />
@@ -533,14 +552,21 @@ export function LoanForms() {
           change(
             issue ? 'Loan disbursed' : target,
             p.loan.id,
-            (b) =>
+            (b) => {
+              if (issue)
+                applyRenewal(
+                  b,
+                  b.loans.find((l) => l.id === id)!,
+                  day,
+                )
               transition(
                 b.loans.find((x) => x.id === id)!,
                 target,
                 day,
                 value(f, 'method'),
                 value(f, 'ref'),
-              ),
+              )
+            },
             issue
               ? {
                   op: 'issue',
@@ -558,7 +584,10 @@ export function LoanForms() {
         items={[
           ['Customer', p.borrower.name],
           ['Principal', money(p.loan.principal)],
-          ['First due date', dateLabel(p.loan.first)],
+          ['First due date', dateLabel(p.rows[0]!.date)],
+          ['Deducted upfront', money(p.loan.upfront ?? 0)],
+          ['Previous settlement', money(p.loan.payoff ?? 0)],
+          ['Net disbursement', money(netCash(p.loan))],
           ['Total repayable', money(p.balance)],
         ]}
       />

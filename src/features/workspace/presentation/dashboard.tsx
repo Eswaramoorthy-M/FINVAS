@@ -53,7 +53,7 @@ export function Dashboard() {
   const overdue = running.filter((p) => p.overdue > 0)
   const dues = running.filter((p) => p.due > 0).sort((a, b) => b.overdue - a.overdue)
   const payments = data.payments.filter(
-    (p) => (!collector || p.agent === agent) && p.status !== 'Reversed',
+    (p) => (!collector || p.agent === agent) && p.method !== 'Renewal' && p.status !== 'Reversed',
   )
   const received = payments.filter((p) => p.date === day)
   const onTime = running.filter((p) => p.balance > 0 && !p.overdue).length
@@ -133,7 +133,13 @@ export function Dashboard() {
                 [
                   'Outstanding',
                   money(sum(running, (p) => p.balance)),
-                  onTime + overdue.length + ' ' + copy('Active loans'),
+                  copy('Principal') +
+                    ' ' +
+                    money(sum(running, (p) => p.principalLeft)) +
+                    ' · ' +
+                    copy('Interest') +
+                    ' ' +
+                    money(sum(running, (p) => p.interestLeft)),
                   Landmark,
                   'loans',
                 ],
@@ -251,7 +257,10 @@ function Trend() {
     return {
       label: dateLabel(date, true),
       value: sum(data.payments, (p) =>
-        (!collector || p.agent === agent) && p.status !== 'Reversed' && p.date === date
+        (!collector || p.agent === agent) &&
+        p.method !== 'Renewal' &&
+        p.status !== 'Reversed' &&
+        p.date === date
           ? p.amount
           : 0,
       ),
