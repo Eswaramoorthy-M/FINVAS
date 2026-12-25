@@ -1,0 +1,17 @@
+# Desired project settings. Creating this file does not update hosted Auth.
+project_id = "finvas-dev"
+
+[auth]
+enable_signup = false
+enable_anonymous_sign_ins = false
+site_url = "http://127.0.0.1:5174"
+additional_redirect_urls = ["http://127.0.0.1:5174/reset-password", "http://127.0.0.1:5174/accept-invite"]
+minimum_password_length = 12
+
+[auth.email]
+enable_signup = false
+enable_confirmations = true
+
+[functions.invite-staff]
+# The function verifies the caller against Auth and checks the matching invitation RPC.
+verify_jwt = false

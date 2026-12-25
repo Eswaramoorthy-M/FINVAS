@@ -1,0 +1,17 @@
+node_modules/
+dist/
+coverage/
+.env*
+!.env.example
+test-results/
+playwright-report/
+supabase/.temp/
+*.local
+*.log
+*.tsbuildinfo
+.vercel/
+.wrangler/
+# Installed third-party skills stay local. Keep the FinVas project guide in Git.
+/.agents/skills/security-best-practices/
+/.agents/skills/shadcn/
+/.agents/skills/vercel-react-best-practices/

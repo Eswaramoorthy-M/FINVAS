@@ -1,0 +1,12 @@
+begin;
+create index allocations_by_installment on finvas_private.collection_allocations(tenant_id,loan_id,installment);
+create index collections_by_agent on finvas_private.collections(tenant_id,agent,collected_on);
+create index commands_by_tenant on finvas_private.commands(tenant_id,created_at);
+create index corrections_by_requester on finvas_private.corrections(requested_by);
+create index corrections_by_reviewer on finvas_private.corrections(reviewed_by);
+create index disbursements_by_actor on finvas_private.disbursements(actor);
+create index invitations_by_issuer on finvas_private.invitations(issuer);
+create index ledger_by_actor on finvas_private.ledger_entries(actor);
+create index loans_by_approver on finvas_private.loans(approved_by);
+create index loans_by_version on finvas_private.loans(tenant_id,version_id);
+commit;
