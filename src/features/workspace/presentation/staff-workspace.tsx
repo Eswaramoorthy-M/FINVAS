@@ -35,7 +35,7 @@ import { ROLES } from '@/features/auth/domain/access'
 import { COLLECTOR, HOME, OWNER, position, today } from '../domain/book'
 import { canEnter, companyTotals, visibleBook } from '../application/operations'
 import type { DemoStore } from '../application/operations'
-import type { WorkspacePort, WorkspaceData } from '../application/workspace-port'
+import type { InvitationIssue, WorkspacePort, WorkspaceData } from '../application/workspace-port'
 import { Workspace, useDesk } from './context'
 import type { Popup, WorkspaceContext } from './context'
 import { Avatar, Dialog, dateLabel, copy } from './ui'
@@ -45,6 +45,19 @@ import { Lending, LoanForms } from './lending'
 import { Collections, CollectionForms } from './collections'
 import { Reports } from './reports'
 import './workspace.css'
+
+const invitationMessages: Record<InvitationIssue, string> = {
+  rate_limited: 'Email rate limit exceeded (429). Wait before resending this invitation.',
+  restricted:
+    'The email service does not allow this recipient. Ask the administrator to check SMTP settings.',
+  invalid_email: 'The email service rejected this address. Check the address and try again.',
+  provider:
+    'The email service could not send the invitation. Ask the administrator to check the mail logs.',
+  session: 'Your session expired. Sign in again before resending.',
+  denied: 'You cannot send this invitation. Refresh and check your access.',
+  network: 'Connection lost. Check whether the email arrived before resending.',
+  unknown: 'Email delivery could not be confirmed. Check the inbox before resending.',
+}
 
 const pages = {
   dashboard: ['Dashboard', LayoutDashboard],
@@ -191,7 +204,7 @@ export default function StaffWorkspace({
             open('loan', result.id)
           if (result.id && ['collect', 'request', 'reverse', 'decline'].includes(command.op))
             open('receipt', result.id)
-          if (result.delivery === 'pending') open('delivery')
+          if (result.delivery === 'pending') setPopup({ kind: 'delivery', issue: result.issue })
           notice(
             result.delivery === 'sent'
               ? 'Invitation sent'
@@ -410,11 +423,8 @@ export default function StaffWorkspace({
         )}
         {cloud && popup?.kind === 'delivery' && (
           <Dialog title="Invitation pending">
-            <p>
-              {copy(
-                'Saved. Email delivery was not confirmed. Check Supabase Auth email settings and retry from the pending invitation.',
-              )}
-            </p>
+            <p role="alert">{copy(invitationMessages[popup.issue ?? 'unknown'])}</p>
+            <p>{copy('The invitation is saved. You can resend it from Manage.')}</p>
           </Dialog>
         )}
         {!cloud && popup?.kind === 'switch' && (

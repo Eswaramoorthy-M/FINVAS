@@ -6,7 +6,8 @@ const headers = {
   'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
   'Cache-Control': 'no-store',
 }
-const reply = (delivery: string, status: number) => Response.json({ delivery }, { status, headers })
+const reply = (delivery: string, status: number, reason?: string) =>
+  Response.json({ delivery, reason }, { status, headers })
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers })
   if (request.method !== 'POST') return reply('invalid', 405)
@@ -46,10 +47,15 @@ Deno.serve(async (request) => {
       body: JSON.stringify({ email }),
     })
     if (sent.ok) return reply('sent', 200)
-    const failure = await sent.json()
-    if (['email_exists', 'user_already_exists'].includes(failure.error_code ?? failure.code))
-      return reply('existing', 200)
-    return reply('pending', sent.status === 429 ? 429 : 502)
+    // Only forward known failure categories. Provider messages may contain addresses or secrets.
+    if (sent.status === 429) return reply('pending', 429, 'rate_limited')
+    const failure = await sent.json().catch(() => null)
+    const code = failure?.error_code ?? failure?.code
+    if (['email_exists', 'user_already_exists'].includes(code)) return reply('existing', 200)
+    if (code === 'over_email_send_rate_limit') return reply('pending', 429, 'rate_limited')
+    if (code === 'email_address_not_authorized') return reply('pending', 422, 'restricted')
+    if (code === 'email_address_invalid') return reply('pending', 422, 'invalid_email')
+    return reply('pending', 502, 'provider')
   } catch {
     return reply('pending', 502)
   }

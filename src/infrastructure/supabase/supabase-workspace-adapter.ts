@@ -5,6 +5,7 @@ import type {
   LoanInput,
   Command,
   Result,
+  InvitationIssue,
 } from '@/features/workspace/application/workspace-port'
 import { ROLES } from '@/features/auth/domain/access'
 import { frequencies } from '@/features/workspace/domain/book'
@@ -87,6 +88,17 @@ const workspace = z.object({
   events: z.array(z.object({ actor: s, platform: bool, action: s, detail: s, at: s })),
 })
 const outcome = z.object({ id: s.optional(), invitation: z.uuid().optional() })
+const invitationFailure = z.object({
+  reason: z.enum(['rate_limited', 'restricted', 'invalid_email', 'provider']),
+})
+async function invitationIssue(response?: Response): Promise<InvitationIssue> {
+  if (!response) return 'network'
+  if (response.status === 429) return 'rate_limited'
+  if (response.status === 401) return 'session'
+  if (response.status === 403) return 'denied'
+  const failure = invitationFailure.safeParse(await response.json().catch(() => null))
+  return failure.success ? failure.data.reason : 'unknown'
+}
 const safeMessages = [
   'Email already in use',
   'Development lending disabled',
@@ -132,14 +144,15 @@ export class SupabaseWorkspaceAdapter implements WorkspacePort {
     if (!invitation) return { id }
     // The record is already committed. A mail failure must never replay the insert.
     try {
-      const { data, error } = await this.db.functions.invoke('invite-staff', {
+      const { data, error, response } = await this.db.functions.invoke('invite-staff', {
         body: { ticket: invitation },
       })
       if (!error && (data?.delivery === 'sent' || data?.delivery === 'existing'))
         return { id, delivery: data.delivery }
+      if (error) return { id, delivery: 'pending', issue: await invitationIssue(response) }
     } catch {
       /* The administrator can retry delivery from the pending invitation. */
     }
-    return { id, delivery: 'pending' }
+    return { id, delivery: 'pending', issue: 'unknown' }
   }
 }

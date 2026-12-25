@@ -112,6 +112,14 @@ New invitations open the Cloudflare site by default. Older links pointing to loo
 
 Supabase's [built-in SMTP service](https://supabase.com/docs/guides/auth/auth-smtp) restricts delivery to project team addresses. Configure custom SMTP before inviting other addresses. If email delivery fails, the invitation stays pending. Check Auth email settings before resending. For a pending collector use **Manage → Send invitation**. Use **Company owners → Manage** for an owner.
 
+### Resend SMTP setup
+
+The Pages address can remain the web app URL. To send to staff, [verify a sending domain in Resend](https://resend.com/docs/dashboard/domains/introduction) using DNS records you control. The shared `pages.dev` address cannot provide those records. Resend's test sender only delivers to the account owner.
+
+Once verified, create a sending-only key scoped to that domain. In [FINVAS Auth SMTP](https://supabase.com/dashboard/project/mbrdejiprlgpefynqhqi/auth/smtp), use a sender on the verified domain, display name `FinVas`, host `smtp.resend.com`, port `465`, username `resend` and the key as the SMTP password. Follow the [Resend setup guide](https://resend.com/docs/send-with-supabase-smtp). Keep the key out of Vite, Git and browser code. Disable link tracking for authentication emails. Verify invitation and recovery delivery with an authorized test recipient.
+
+The invitation dialog displays a safe reason when delivery fails. HTTP 429 means the email rate limit was reached. Wait before resending. The saved invitation can be managed without recreating the company or staff record.
+
 ### Development lending only
 
 The migration leaves `finvas_private.configuration.development_lending` off by default. It is enabled only for this FINVAS development project. Loans retain their product version. Schedules use flat interest per full term, half-up rounding to paise and a final-installment remainder. Monthly dates keep their original anchor and clamp to month end when needed. No fees, holiday shifts or rebates apply. Partial and early payments allocate oldest first and principal before interest. Overpayments are rejected. A reversal records a new negative ledger entry and recomputes the cumulative allocation. The original receipt remains available.

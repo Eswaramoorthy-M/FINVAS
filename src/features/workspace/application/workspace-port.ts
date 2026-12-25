@@ -33,7 +33,18 @@ export type Command =
   | { op: 'request'; id: string; reason: string }
   | { op: 'export' }
 
-export type Result = { id?: string; delivery?: 'sent' | 'existing' | 'pending' }
+export type InvitationIssue =
+  | 'rate_limited'
+  | 'restricted'
+  | 'invalid_email'
+  | 'provider'
+  | 'session'
+  | 'denied'
+  | 'network'
+  | 'unknown'
+export type Result = { id?: string } & (
+  { delivery?: 'sent' | 'existing' } | { delivery: 'pending'; issue: InvitationIssue }
+)
 export interface WorkspacePort {
   read(tenant: string | null): Promise<WorkspaceData>
   execute(tenant: string | null, command: Command, request: string): Promise<Result>

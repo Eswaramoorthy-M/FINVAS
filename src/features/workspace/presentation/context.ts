@@ -1,8 +1,8 @@
 import { createContext, useContext } from 'react'
 import type { Book, Position, Company } from '../domain/book'
 import type { Role } from '@/features/auth/domain/access'
-import type { Command, WorkspacePort } from '../application/workspace-port'
-export type Popup = { kind: string; id?: string }
+import type { Command, InvitationIssue, WorkspacePort } from '../application/workspace-port'
+export type Popup = { kind: string; id?: string; issue?: InvitationIssue }
 export type WorkspaceContext = {
   data: Book
   day: string

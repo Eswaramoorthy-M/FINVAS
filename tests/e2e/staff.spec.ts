@@ -389,23 +389,39 @@ test('all three cloud menus render without demo controls or local demo storage',
   }
   expect(errors).toEqual([])
 })
-test('invitation delivery errors preserve the pending invitation and do not simulate acceptance', async ({
-  page,
-}) => {
-  await page.route('**/functions/v1/invite-staff', (route) =>
-    route.fulfill({ status: 502, json: { delivery: 'pending' } }),
-  )
-  await login(page, owner)
-  await goto(page, 'Staff & assignments')
-  await click(page, 'Invite staff')
-  await field(page, 'Full name').fill('Pending Staff')
-  await field(page, 'Email').fill('pending@example.test')
-  await click(page, 'Send invitation')
-  await expect(page.getByRole('dialog').getByText('Invitation pending')).toBeVisible()
-  await click(page, 'Close')
-  await expect(page.getByText('Pending Staff')).toBeVisible()
-  await expect(page.getByText('Simulate acceptance')).toHaveCount(0)
-})
+for (const [status, reason, expected] of [
+  [429, undefined, 'Email rate limit exceeded (429)'],
+  [422, 'restricted', 'does not allow this recipient'],
+  [502, 'provider', 'check the mail logs'],
+  [502, 'unexpected', 'Email delivery could not be confirmed'],
+] as const) {
+  test(`pending invitation reports ${status} ${reason ?? 'rate limit'} without replaying the request`, async ({
+    page,
+  }) => {
+    let attempts = 0
+    await page.route('**/functions/v1/invite-staff', (route) => {
+      attempts++
+      return route.fulfill({
+        status,
+        json: { delivery: 'pending', reason, message: 'private mail details' },
+      })
+    })
+    await login(page, owner)
+    await goto(page, 'Staff & assignments')
+    await click(page, 'Invite staff')
+    const label = 'Pending ' + (reason ?? 'limit')
+    await field(page, 'Full name').fill(label)
+    await field(page, 'Email').fill((reason ?? 'limit') + '@example.test')
+    await click(page, 'Send invitation')
+    await expect(page.getByRole('dialog').getByText('Invitation pending')).toBeVisible()
+    await expect(page.getByRole('dialog').getByRole('alert')).toContainText(expected)
+    await expect(page.getByRole('dialog')).not.toContainText('private mail details')
+    expect(attempts).toBe(1)
+    await click(page, 'Close')
+    await expect(page.getByText(label, { exact: true })).toBeVisible()
+    await expect(page.getByText('Simulate acceptance')).toHaveCount(0)
+  })
+}
 async function change(page: Page, staff: string) {
   await click(page, english.logout)
   await expect(page).toHaveURL('/login')
