@@ -1,3 +1,5 @@
+import { checkExpense, receiptIntake, cashBalance, requireCash } from '../domain/irrupu'
+import type { ExpenseInput, CashInput, CashReview } from '../domain/irrupu'
 import { allocate, dueDate, remaining, settlement } from '../domain/vatti'
 import type { Split } from '../domain/vatti'
 import { advance, position, COLLECTOR, HOME, OWNER } from '../domain/book'
@@ -26,6 +28,12 @@ export function visibleBook(book: Book, role: Role): Book {
     companies: companies.map((c) => (c.id === HOME ? { ...primary } : c)),
     customers,
     loans,
+    movements: book.movements.filter((m) => !isGlobal && (!isCollector || m.agent === COLLECTOR)),
+    availableCash: isGlobal ? undefined : cashBalance(book, isCollector ? COLLECTOR : OWNER),
+    expenses: book.expenses.filter((e) => !isGlobal && (!isCollector || e.agent === COLLECTOR)),
+    intake: isGlobal
+      ? []
+      : receiptIntake(book.payments.filter((p) => !isCollector || p.agent === COLLECTOR)),
     payments: book.payments.filter((p) => loans.some((l) => l.id === p.loan)),
     staff: book.staff.filter((s) => !isGlobal && (!isCollector || s.id === COLLECTOR)),
     products: role === ROLES.owner ? book.products : [],
@@ -229,4 +237,80 @@ export function visit(
     loan.revision = (loan.revision ?? 0) + 1
   }
   loan.visits = [{ date: day, reason, followUp, extended: extend }, ...prior]
+}
+
+export function postExpense(book: Book, role: Role, input: ExpenseInput, day: string) {
+  if (!canEnter(book, role) || (role !== ROLES.owner && role !== ROLES.collector))
+    throw new Error('Access denied')
+  checkExpense(input, day)
+  if (input.method === 'Cash')
+    requireCash(cashBalance(book, role === ROLES.owner ? OWNER : COLLECTOR), input.amount, false)
+  book.expenses.unshift({
+    ...input,
+    id: 'EX-' + (10001 + book.expenses.length),
+    agent: role === ROLES.owner ? OWNER : COLLECTOR,
+  })
+}
+export function reverseExpense(book: Book, role: Role, id: string, reason: string, day: string) {
+  if (role !== ROLES.owner || !canEnter(book, role)) throw new Error('Access denied')
+  const e = book.expenses.find((x) => x.id === id)
+  if (!e || e.reversedOn || day < e.date || !reason.trim() || reason.length > 100)
+    throw new Error('Check expense details')
+  e.reversedOn = day
+  e.reason = reason.trim()
+}
+
+export function postCash(book: Book, role: Role, input: CashInput, day: string) {
+  const owner = role === ROLES.owner
+  if (
+    !canEnter(book, role) ||
+    !(owner
+      ? ['Deposit', 'Opening'].includes(input.kind)
+      : role === ROLES.collector && input.kind === 'Handover')
+  )
+    throw new Error('Access denied')
+  if (
+    input.date !== day ||
+    input.amount < 1 ||
+    input.amount > 99999999900 ||
+    !Number.isSafeInteger(input.amount) ||
+    !input.reference.trim() ||
+    input.reference.length > 100
+  )
+    throw new Error('Check amount and date')
+  if (
+    input.kind === 'Opening' &&
+    book.movements.some((m) => m.kind === 'Opening' && m.status === 'Posted')
+  )
+    throw new Error('Opening cash already recorded')
+  if (!owner) requireCash(cashBalance(book, COLLECTOR), input.amount, false)
+  book.movements.unshift({
+    ...input,
+    agent: owner ? OWNER : COLLECTOR,
+    id: 'CH-' + (10001 + book.movements.length),
+    status: owner ? 'Posted' : 'Pending',
+  })
+}
+export function reviewCash(
+  book: Book,
+  role: Role,
+  op: CashReview,
+  id: string,
+  reason: string,
+  day: string,
+) {
+  if (!canEnter(book, role) || role !== ROLES.owner) throw new Error('Access denied')
+  if (op === 'reverse_expense') return reverseExpense(book, role, id, reason, day)
+  const m = book.movements.find((x) => x.id === id)
+  if (
+    !m ||
+    m.status !== (op === 'reverse_cash' ? 'Posted' : 'Pending') ||
+    day < m.date ||
+    (op !== 'accept_cash' && !reason.trim())
+  )
+    throw new Error('Invalid transition')
+  if (op === 'reverse_cash') requireCash(cashBalance(book, OWNER), m.amount, false)
+  m.status = op === 'accept_cash' ? 'Accepted' : op === 'decline_cash' ? 'Declined' : 'Reversed'
+  m.reason = reason
+  m.reviewedOn = day
 }

@@ -2,6 +2,7 @@ import { useRef, useState, useEffect } from 'react'
 import { Navigate, NavLink, useLocation, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import {
+  Banknote,
   LayoutDashboard,
   Users,
   UserRoundCog,
@@ -43,6 +44,7 @@ import { Dashboard } from './dashboard'
 import { Administration, AdminForms } from './administration'
 import { Lending, LoanForms } from './lending'
 import { Collections, CollectionForms } from './collections'
+import { Irrupu, IrrupuForms } from './irrupu'
 import { Reports } from './reports'
 import './workspace.css'
 
@@ -72,6 +74,7 @@ const pages = {
   disbursements: ['Disbursements', Wallet],
   collections: ['Collections', HandCoins],
   overdue: ['Overdue', AlarmClock],
+  irrupu: ['Irrupu', Banknote],
   payments: ['Payments & receipts', ReceiptText],
   corrections: ['Corrections', Repeat2],
   ledger: ['Ledger', NotebookTabs],
@@ -88,12 +91,12 @@ const platformGroups: Group[] = [
 const ownerGroups: Group[] = [
   ['Overview', ['dashboard', 'customers', 'staff']],
   ['Lending', ['products', 'loans', 'disbursements', 'schedule']],
-  ['Repayments', ['collections', 'overdue', 'payments', 'corrections']],
+  ['Repayments', ['collections', 'irrupu', 'overdue', 'payments', 'corrections']],
   ['Insights', ['ledger', 'reports', 'audit', 'settings']],
 ]
 const collectorGroups: Group[] = [
   ['Overview', ['dashboard', 'assigned', 'loans', 'schedule']],
-  ['Repayments', ['collections', 'overdue', 'payments', 'corrections']],
+  ['Repayments', ['collections', 'irrupu', 'overdue', 'payments', 'corrections']],
   ['Insights', ['reports', 'settings']],
 ]
 type Props = {
@@ -386,6 +389,7 @@ export default function StaffWorkspace({
                 'schedule',
                 'disbursements',
                 'collections',
+                'irrupu',
                 'overdue',
                 'payments',
                 'corrections',
@@ -482,6 +486,7 @@ export default function StaffWorkspace({
           <>
             <AdminForms key={'a' + popup.kind} />
             <LoanForms key={'l' + popup.kind} />
+            {!platform && <IrrupuForms key={'cash' + popup.kind} />}
             <CollectionForms key={'p' + popup.kind} />
           </>
         )}
@@ -496,6 +501,7 @@ export default function StaffWorkspace({
 }
 function Screen() {
   const { path } = useDesk()
+  if (path === 'irrupu') return <Irrupu />
   if (path === 'dashboard') return <Dashboard />
   if (['reports', 'ledger', 'audit'].includes(path)) return <Reports />
   if (['loans', 'products', 'disbursements', 'schedule'].includes(path)) return <Lending />

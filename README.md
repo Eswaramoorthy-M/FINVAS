@@ -31,6 +31,17 @@ Use one tab throughout. Refreshing or switching roles preserves the demo records
 
 Select **Tenant Super Administrator → Loan products → New product** to configure daily, weekly, monthly or custom collection rules. See [Configurable vatti products](docs/configurable-vatti-products.md) for examples, constraints and the rollout plan. Existing sample agreements keep their flat-term rules. Use fictional data only.
 
+### Irrupu (இருப்பு)
+
+- A collector can select **Add expense** from Collections or Irrupu. Record the payment method, category, amount and purpose. Enter a payment reference for UPI and bank transfers. Only cash expenses reduce physical cash.
+- Choose **Hand over cash** and enter the amount and a reference. FinVas reserves that amount. The tenant admin selects **Irrupu → Pending handovers → Confirm receipt** after counting the money. A declined handover restores the collector’s available amount.
+- An admin can select **Add cash** to enter an opening balance once or an external deposit with a reference. Never enter a collector handover as a deposit. Approved handovers already credit the company.
+- For example, a ₹1,000 cash collection and a ₹100 cash expense leave ₹900. Submitting ₹800 leaves the collector ₹100 available. Confirmation adds ₹800 to company cash. A new loan with a ₹750 net cash disbursement then leaves ₹50 of those funds in the company.
+- The top balances include all recorded dates. The date and staff filters below apply to activity. Cash, bank and UPI channels show collections after reversals and expenses. Bank and UPI totals show recorded flows, not account balances. No money moves through an external provider.
+- The demo seeds a fictional ₹1,00,000 company deposit on a fresh start. Saved demo sessions retain their records. For existing development data reconcile earlier recorded cash disbursements and receipts before entering opening cash. Cash is calculated from all recorded transactions.
+
+
+
 
 [Desktop login](docs/previews/login-1366.png) · [Mobile login](docs/previews/login-360.png) · [Platform](docs/previews/global-dashboard.png) · [Tenant](docs/previews/dashboard.png) · [Collector](docs/previews/collections-mobile.png)
 
@@ -94,7 +105,7 @@ Keep the demo in `.env.development.local` and put the project URL and publishabl
 
 ### FINVAS development database
 
-The [FINVAS dashboard](https://supabase.com/dashboard/project/mbrdejiprlgpefynqhqi) belongs to FIN in `eu-west-1`. The first five [migrations](supabase/migrations) describe the original hosted development setup. The sixth migration for configurable products is pending on the hosted project. They create 20 RLS-enabled tables. Private functions check role, membership and assignment on every command. The browser calls scoped read and command functions using its signed-in session. The 12 private tables have no direct browser grants. Never load `tests/database/fictional.sql` into a hosted database. Regenerate [provider types](src/infrastructure/supabase/database.types.ts) from the public schema after schema changes.
+The [FINVAS dashboard](https://supabase.com/dashboard/project/mbrdejiprlgpefynqhqi) belongs to FIN in `eu-west-1`. The first five [migrations](supabase/migrations) describe the original hosted development setup. The [configurable products](supabase/migrations/20261225104758_configurable_vatti_products.sql) and [Irrupu](supabase/migrations/20261225140709_collector_irrupu.sql) migrations are pending on the hosted project. They create 20 RLS-enabled tables. Private functions check role, membership and assignment on every command. The browser calls scoped read and command functions using its signed-in session. The 12 private tables have no direct browser grants. Never load `tests/database/fictional.sql` into a hosted database. Regenerate [provider types](src/infrastructure/supabase/database.types.ts) from the public schema after schema changes.
 
 Public signup and anonymous sign-in are off. Email confirmation is on and the minimum password length is 12. The [hosted Auth settings](https://supabase.com/dashboard/project/mbrdejiprlgpefynqhqi/auth/url-configuration) use `https://finvas-dev.pages.dev` as the Site URL and allow `/reset-password` and `/accept-invite` on both that origin and `http://127.0.0.1:5174`. Keep [local Auth settings](supabase/config.toml) separate. The initial platform administrator was invited through the dashboard and mapped by Auth UUID. Subsequent staff invitations use the authorized [invite-staff function](supabase/functions/invite-staff/index.ts). The authenticated sender supplies only an invitation ID. The function checks Auth and resolves the recipient through the database before sending. No privileged key belongs in the frontend.
 

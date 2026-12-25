@@ -8,7 +8,8 @@ import type {
   InvitationIssue,
 } from '@/features/workspace/application/workspace-port'
 import { ROLES } from '@/features/auth/domain/access'
-import { frequencies } from '@/features/workspace/domain/book'
+import { categories } from '@/features/workspace/domain/irrupu'
+import { frequencies, methods } from '@/features/workspace/domain/book'
 import type { Json } from './database.types'
 
 const s = z.string(),
@@ -60,7 +61,39 @@ const preview = z.object({
   payoff: n.optional(),
   rows: z.array(installment.extend({ number: n, amount: n })),
 })
+const cashRecord = z.object({
+  id: s,
+  agent: s,
+  staffName: s.optional(),
+  date: s,
+  amount: n,
+  reference: s,
+  reason: s.optional(),
+})
 const workspace = z.object({
+  availableCash: n.optional(),
+  intake: z
+    .array(z.object({ agent: s, date: s, method: z.enum(methods), collected: n, reversed: n }))
+    .optional(),
+  expenses: z
+    .array(
+      cashRecord.extend({
+        category: z.enum(categories),
+        method: z.enum(methods),
+        note: s,
+        reversedOn: s.optional(),
+      }),
+    )
+    .default([]),
+  movements: z
+    .array(
+      cashRecord.extend({
+        kind: z.enum(['Opening', 'Deposit', 'Handover']),
+        status: z.enum(['Posted', 'Pending', 'Accepted', 'Declined', 'Reversed']),
+        reviewedOn: s.optional(),
+      }),
+    )
+    .default([]),
   role: z.enum(ROLES),
   day: s,
   agent: s,
@@ -150,6 +183,11 @@ const safeMessages = [
   'Inactive collector',
   'Check correction',
   'Check product rules',
+  'Insufficient cash in hand',
+  'Insufficient company cash',
+  'Check expense details',
+  'Opening cash already recorded',
+  'Complete the required fields',
   'Deduction must be less than principal',
   'No installment due',
   'Reverse later activity first',
@@ -174,8 +212,16 @@ export class SupabaseWorkspaceAdapter implements WorkspacePort {
       op,
       b: {
         ...body,
-        rules:
-          body.policy || body.revision !== undefined || op === 'visit'
+        rules: [
+          'expense',
+          'cash_entry',
+          'reverse_expense',
+          'accept_cash',
+          'decline_cash',
+          'reverse_cash',
+        ].includes(op)
+          ? 'development-irrupu-v1'
+          : body.policy || body.revision !== undefined || op === 'visit'
             ? 'development-vatti-v2'
             : 'development-flat-v1',
       },

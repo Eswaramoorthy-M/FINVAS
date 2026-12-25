@@ -17,7 +17,11 @@ export type Preview = {
   interest: number
   rows: { date: string; number: number; base: number; fee: number; amount: number }[]
 }
+import type { ExpenseInput, CashInput, CashReview } from '../domain/irrupu'
 export type Command =
+  | ({ op: 'expense' } & ExpenseInput)
+  | ({ op: 'cash_entry' } & CashInput)
+  | { op: CashReview; id: string; reason: string; date: string }
   | { op: 'company'; id?: string; name: string; city: string; owner?: string; email?: string }
   | { op: 'company_status' | 'staff_status'; id: string; active: boolean }
   | { op: 'owner'; id: string; owner: string; email: string }

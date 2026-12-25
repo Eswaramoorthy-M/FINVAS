@@ -28,7 +28,7 @@ import {
 } from './ui'
 
 export function Collections() {
-  const { path, positions, open, person, day } = useDesk()
+  const { path, positions, open, person, day, go, data } = useDesk()
   const [filter, set] = useState('Due now')
   const [frequency, setFrequency] = useState('All')
   const [area, setArea] = useState('')
@@ -56,6 +56,16 @@ export function Collections() {
   return (
     <>
       <Title title={overdue ? 'Overdue' : 'Collections'} description={dateLabel(day)}>
+        <Button variant="outline" onClick={() => go('irrupu')}>
+          {copy('Irrupu')}
+        </Button>
+        <Button
+          variant="outline"
+          disabled={data.availableCash === undefined}
+          onClick={() => open('expense')}
+        >
+          {copy('Add expense')}
+        </Button>
         {!overdue && <Tabs value={filter} onChange={set} options={['Due now', 'Today', 'All']} />}
       </Title>
       <Summary

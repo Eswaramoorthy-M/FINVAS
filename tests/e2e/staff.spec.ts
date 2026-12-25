@@ -30,6 +30,8 @@ test.beforeAll(async () => {
   await db.exec(
     "update finvas_private.configuration set development_lending=true;update public.customers set phone='0000000001',area='Town';",
   )
+  await db.exec(`set role authenticated;select set_config('request.jwt.claim.sub','${id(102)}',false);
+  select public.workspace_command('${id(11)}','cash_entry',jsonb_build_object('kind','Deposit','amount',50000000,'reference','Test float','date',(now() at time zone 'Asia/Kolkata')::date),gen_random_uuid()); reset role;`)
 })
 test.afterAll(async () => {
   await db.close()
@@ -368,8 +370,8 @@ test('all three cloud menus render without demo controls or local demo storage',
   page.on('pageerror', (error) => errors.push(error.message))
   for (const [role, count] of [
     ['platform', 6],
-    ['owner', 15],
-    ['collector', 10],
+    ['owner', 16],
+    ['collector', 11],
   ] as const) {
     await login(page, role)
     await expect(page).toHaveURL('/admin/dashboard')
@@ -548,4 +550,29 @@ test('monthly vatti keeps principal intact after an interest-only collection', a
       .filter({ hasText: 'Principal outstanding' })
       .locator('..'),
   ).toContainText('₹10,000')
+  await click(page, 'Close')
+  await page.goto('/admin/collections')
+  await click(page, 'Add expense')
+  await field(page, 'Amount (₹)').fill('50')
+  await field(page, 'Note').fill('Trip fuel')
+  await click(page, 'Review')
+  await click(page, 'Confirm')
+  await expect(dialog).toHaveCount(0)
+  await click(page, 'Irrupu')
+  await expect(page.locator('.cash-banner strong').first()).toHaveText('₹150')
+  await click(page, 'Hand over cash')
+  await field(page, 'Amount (₹)').fill('150')
+  await field(page, 'Reference').fill('Morning shift')
+  await click(page, 'Review')
+  await click(page, 'Confirm')
+  await expect(page.locator('.cash-banner strong').first()).toHaveText('₹0')
+  await page.setViewportSize({ width: 1440, height: 940 })
+  await change(page, owner)
+  await goto(page, 'Irrupu')
+  await expect(page.locator('.cash-review:has(table)')).toContainText('Morning shift')
+  await click(page, 'Confirm receipt')
+  await click(page, 'Confirm')
+  await expect(page.locator('.cash-review:has(table)')).toHaveCount(0)
+  await click(page, 'Cash movements')
+  await expect(page.locator('tbody')).toContainText('Accepted')
 })

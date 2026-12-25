@@ -1,3 +1,4 @@
+import type { Expense, Intake, CashMovement } from './irrupu'
 import type { Due, Policy, PayMode } from './vatti'
 export type Visit = { date: string; reason: string; followUp?: string; extended: boolean }
 export type Company = {
@@ -87,6 +88,10 @@ export type Book = {
   customers: Borrower[]
   products: Product[]
   loans: Loan[]
+  movements: CashMovement[]
+  availableCash?: number
+  expenses: Expense[]
+  intake?: Intake[]
   payments: Payment[]
   events: EventRow[]
   settings: { platform: string; branch: string; phone: string; receipt: string }

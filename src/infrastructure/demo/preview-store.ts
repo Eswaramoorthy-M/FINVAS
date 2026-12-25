@@ -87,6 +87,18 @@ function seed(): Book {
     })),
     products,
     loans: [],
+    movements: [
+      {
+        id: 'CH-10001',
+        agent: OWNER,
+        date: day,
+        amount: 10000000,
+        kind: 'Deposit',
+        reference: 'Demo',
+        status: 'Posted',
+      },
+    ],
+    expenses: [],
     payments: [],
     events: [],
     settings: {
@@ -174,15 +186,13 @@ function seed(): Book {
       principal: 2400000,
     },
   )
-  book.events = book.payments
-    .slice(0, 6)
-    .map((p) => ({
-      actor: book.staff.find((s) => s.id === p.agent)?.name ?? OWNER,
-      platform: false,
-      action: 'Payment recorded',
-      detail: p.id + ' · ₹' + fromPaise(p.amount),
-      at: p.date + 'T05:30:00Z',
-    }))
+  book.events = book.payments.slice(0, 6).map((p) => ({
+    actor: book.staff.find((s) => s.id === p.agent)?.name ?? OWNER,
+    platform: false,
+    action: 'Payment recorded',
+    detail: p.id + ' · ₹' + fromPaise(p.amount),
+    at: p.date + 'T05:30:00Z',
+  }))
   book.events.push({
     actor: 'Arun Kumar',
     platform: true,
@@ -205,7 +215,11 @@ export function previewStore(storage: Storage): DemoStore {
   return {
     read() {
       const data = storage.getItem(key)
-      return data ? (JSON.parse(data) as Book) : reset()
+      if (!data) return reset()
+      const saved = JSON.parse(data) as Book
+      saved.expenses ??= []
+      saved.movements ??= []
+      return saved
     },
     write,
     reset,

@@ -58,8 +58,8 @@ Only the platform owner and authorized company staff can use FinVas. Use exactly
 Render the same shell with role-appropriate modules; never use menu visibility as the only authorization check.
 
 - Global administrator: platform dashboard, tenants, tenant owners, platform activity, tenant status and audit logs.
-- Tenant super administrator: tenant dashboard, staff and assignments, customers, loan products, loan creation/approval, disbursements, repayment schedules, collections, reports, settings and audit history.
-- Collection administrator: today's assigned collections, customer list, customer loan details, overdue installments, recording and reviewing payments, receipts and permitted reports.
+- Tenant super administrator: tenant dashboard, staff and assignments, customers, loan products, loan creation/approval, disbursements, repayment schedules, collections, Irrupu, reports, settings and audit history.
+- Collection administrator: today's assigned collections, customer list, customer loan details, overdue installments, recording and reviewing payments, receipts, own Irrupu and permitted reports.
 
 ### Customer records inside the admin panel
 
@@ -111,6 +111,12 @@ Use controlled transitions: `draft` → `approved` → `active` (after confirmed
 - Implement documented, deterministic rounding and ensure the sum of principal installments exactly equals the disbursed principal. Reconcile the final installment according to the approved policy. Do not round intermediate balances arbitrarily.
 - Do not choose flat versus reducing-balance formulas, interest period conversion, holiday adjustment, prepayment rebates, allocation order, or penalty rules silently. Obtain business approval for those rules, then implement and test them using known examples.
 
+### Configurable vatti agreements
+
+- Use the [product rules and examples](docs/configurable-vatti-products.md) for the current development workflow. Each tenant owner chooses the rules per product version. Preserve agreements when products change, including older flat-term versions.
+- Cover daily, weekly, monthly and custom intervals, skipped dates, grace, partial payments, manual principal/interest allocation, advance payments, extensions, early settlement and renewal. Test paise and rupee rounding, flat full-term or per-cycle rates, reducing interest, interest-only terms and flexible principal independently.
+- Use the actual net amount for the payment to the borrower. Deduct upfront interest and any previous agreement payoff exactly once. Renewal offsets are noncash, and missed visits generate no payment. Never count either in collector funds.
+
 ## 7. Collections, receipts, and financial integrity
 
 - Record who collected the amount, the customer/loan, amount, actual payment date, recorded timestamp, method (e.g. cash, UPI, bank transfer), reference if applicable, and an optional note. Recording a method is not a payment gateway integration.
@@ -120,6 +126,17 @@ Use controlled transitions: `draft` → `approved` → `active` (after confirmed
 - Never hard-delete posted payments, disbursements, receipts, or schedules. Use authorized, auditable reversal/correction flows with reason, actor, timestamp and reference to the original event. Require tenant-owner approval for collection corrections by default.
 - Generate tenant-scoped unique receipt numbers under a database uniqueness constraint. Provide a printable receipt including tenant, customer, loan reference, amount, date, payment method, and remaining balance.
 - Separate scheduled repayment amounts, actual cash collected, principal outstanding, interest earned/collected and overdue amounts in reports; never label them interchangeably.
+
+### Irrupu (இருப்பு) and the rotation of cash
+
+- Provide the Irrupu screen at `/admin/irrupu` to collection administrators and tenant owners only. Add expense entry during collection. A field expense belongs to its authenticated staff member and tenant. It must never change a customer's loan or receipt.
+- Record a positive amount in paise, tenant business date, category, payment method, purpose and reference. Digital expenses require a reference. Keep cash, bank transfer and UPI as separate channels. Show received payments, reversals, expenses and net amounts for each period and staff scope.
+- Collector cash available = cash receipts less receipt reversals, net cash expenses and all pending or accepted cash handovers. Show only the collector's own figures. Receipt totals after reassignment must not expose former customer details.
+- A collector can submit at most their available physical cash. Reserve it immediately. Only the tenant owner can confirm physical receipt or decline with a reason. On acceptance credit the company once. On decline release the reservation. Never count transfers as new collections.
+- Company cash available = one opening entry plus external cash deposits, confirmed handovers and direct owner cash receipts, less owner cash reversals, owner cash expenses and the net amount of cash loans actually disbursed. Exclude reversed entries. Opening cash and deposits require a reference and must not duplicate a handover. Bank transfers and UPI never increase physical cash.
+- Check the live company balance inside the locked disbursement transaction. Reject insufficient cash and roll back all linked changes, including renewal offsets. Record an opening balance, external cash deposit or confirmed handover before retrying. Do not restrict digital disbursements using the cash balance.
+- Separate the lifetime available balance from period reports. Use the original day for payments and the correction day for reversals. Preserve the original records. Require review before posting, tenant-owner authorization and a reason for reversals, immutable identifiers, actor, audit history and idempotent retries. Disable direct client table access and compute permissions and business dates on the server.
+- Test cross-tenant and role denial, insufficient cash, stale dates, duplicate requests, double approval, rejection, expense reversal, digital channels and a complete collection → expense → handover → confirmation → re-lending cycle on a narrow screen. Use fictional development records until production approval.
 
 ## 8. Database design baseline
 

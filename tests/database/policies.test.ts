@@ -240,6 +240,15 @@ test('versioned schedules, collections, retries, closure and reversal reconcile 
   const issue = { id: loan.id, method: 'Cash', reference: 'Test' }
   await expect(cmd('issue', issue)).rejects.toThrow()
   await cmd('approve', loan)
+  await expect(cmd('issue', issue)).rejects.toThrow('Insufficient company cash')
+  const opening = {
+    amount: 100000000,
+    kind: 'Opening',
+    reference: 'Initial balance',
+    date: ((await snapshot()) as Book & { day: string }).day,
+  }
+  await cmd('cash_entry', opening)
+  await expect(cmd('cash_entry', opening)).rejects.toThrow('Opening cash already recorded')
   await cmd('issue', issue)
   await expect(cmd('issue', issue)).rejects.toThrow()
   const date = (
@@ -485,6 +494,106 @@ test('locked allocation allows partial payments without overriding priority and 
     principalPaid: 0,
     interestPaid: 3000,
   })
+})
+test('Irrupu reserves submitted cash, protects other tenants and releases only on confirmation', async () => {
+  await staff(2)
+  const owner = (await snapshot()) as Book & { day: string }
+  const date = owner.day
+  await staff(3)
+  const initial = (await snapshot()).availableCash!
+  expect(initial).toBeGreaterThan(400)
+  const expense = {
+    date,
+    amount: 100,
+    category: 'Fuel',
+    reference: '',
+    note: 'Petrol',
+    method: 'Cash',
+    agent: id(21),
+  }
+  await expect(cmd('expense', { ...expense, method: 'UPI' })).rejects.toThrow()
+  await expect(cmd('expense', { ...expense, amount: 0 })).rejects.toThrow()
+  await expect(cmd('expense', { ...expense, amount: initial + 1 })).rejects.toThrow(
+    'Insufficient cash in hand',
+  )
+  await expect(cmd('cash_entry', { ...expense, kind: 'Deposit', reference: 'X' })).rejects.toThrow(
+    'Access denied',
+  )
+  const key = randomUUID()
+  const ex = await cmd('expense', expense, id(11), key)
+  expect(await cmd('expense', expense, id(11), key)).toEqual(ex)
+  await cmd('expense', { ...expense, reference: 'UTR12', method: 'UPI' })
+  const current = await snapshot()
+  expect(current.availableCash).toBe(initial - 100)
+  expect(current.expenses.find((x) => x.id === ex.id)?.agent).toBe(id(22))
+  const input = { kind: 'Handover', amount: initial - 100, reference: 'Bag A', date }
+  const cash = await cmd('cash_entry', input)
+  expect((await snapshot()).availableCash).toBe(0)
+  await expect(cmd('cash_entry', input)).rejects.toThrow('Insufficient cash in hand')
+  await expect(cmd('accept_cash', { ...cash, date })).rejects.toThrow('Access denied')
+  await expect(cmd('reverse_expense', { ...ex, date, reason: 'Error' })).rejects.toThrow()
+  await staff(4)
+  expect((await snapshot(id(12))).expenses).toEqual([])
+  await expect(cmd('accept_cash', { ...cash, date }, id(12))).rejects.toThrow()
+  await staff(1)
+  expect((await snapshot(null)).movements).toEqual([])
+  await staff(2)
+  expect((await snapshot()).availableCash).toBe(owner.availableCash)
+  await cmd('accept_cash', { ...cash, date })
+  await expect(cmd('accept_cash', { ...cash, date })).rejects.toThrow()
+  expect((await snapshot()).availableCash).toBe(owner.availableCash! + initial - 100)
+  await cmd('reverse_expense', { ...ex, date, reason: 'Wrong amount' })
+  await staff(3)
+  const pending = await cmd('cash_entry', { ...input, amount: 100 })
+  await staff(2)
+  await cmd('decline_cash', { ...pending, date, reason: 'Not received' })
+  const deposit = await cmd('cash_entry', { ...input, amount: 200, kind: 'Deposit' })
+  const funded = (await snapshot()).availableCash!
+  await cmd('reverse_cash', { ...deposit, date, reason: 'Duplicate' })
+  expect((await snapshot()).availableCash).toBe(funded - 200)
+  await staff(3)
+  expect((await snapshot()).availableCash).toBe(100)
+  expect((await snapshot()).movements.map((x) => x.kind)).not.toContain('Deposit')
+  await expect(run('select * from finvas_private.field_expenses')).rejects.toThrow()
+})
+test('re-lending consumes confirmed physical cash, never a pending handover or digital receipt', async () => {
+  await staff(2)
+  const date = ((await snapshot()) as Book & { day: string }).day
+  const product = await productFor({ ...defaults, upfront: true }, 'Daily', 5)
+  const draft = async (principal: number) => {
+    const loan = await cmd('draft', {
+      customer: 'A1',
+      product: product.id,
+      version: 1,
+      principal,
+      first: date,
+    })
+    await cmd('approve', loan)
+    return { ...loan, method: 'Cash', reference: 'Rotation' }
+  }
+  const starting = (await snapshot()).availableCash!
+  // Spend the existing till, retaining at most a paise due to rounding.
+  const first = await draft(Math.floor((starting * 100) / 98))
+  await cmd('issue', first)
+  const residue = (await snapshot()).availableCash!
+  expect(residue).toBeLessThanOrEqual(1)
+  const next = await draft(100)
+  const digital = await draft(100)
+  await cmd('issue', { ...digital, method: 'UPI' })
+  expect((await snapshot()).availableCash).toBe(residue)
+  await staff(3)
+  const handover = await cmd('cash_entry', {
+    date,
+    kind: 'Handover',
+    amount: 100,
+    reference: 'Second round',
+  })
+  await staff(2)
+  await expect(cmd('issue', next)).rejects.toThrow('Insufficient company cash')
+  expect((await snapshot()).loans.find((l) => l.id === next.id)?.stage).toBe('Approved')
+  await cmd('accept_cash', { ...handover, date })
+  await cmd('issue', next)
+  expect((await snapshot()).availableCash).toBe(residue + 2)
 })
 test('loss of assignment, membership, tenant and profile access takes effect for the same subject', async () => {
   await admin('delete from customer_assignments')

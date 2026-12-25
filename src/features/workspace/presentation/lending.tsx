@@ -15,6 +15,8 @@ import {
   sum,
   toPaise,
 } from '../domain/book'
+import { cashBalance, requireCash } from '../domain/irrupu'
+import { OWNER } from '../domain/book'
 import { ProductForm, rateLabel, repaymentNames } from './product-form'
 import { plan, settlement } from '../domain/vatti'
 import { transition, applyRenewal } from '../application/operations'
@@ -531,7 +533,8 @@ function Detail({ p }: { p: Position }) {
   )
 }
 export function LoanForms() {
-  const { popup, positions, day, open, owner, change } = useDesk()
+  const { popup, positions, day, open, owner, change, data } = useDesk()
+  const [method, setMethod] = useState('Cash')
   const { kind, id } = popup!
   if (kind === 'product' && owner) return <ProductForm />
   if ((kind === 'new-loan' || kind === 'renew') && owner) return <NewLoan />
@@ -540,11 +543,15 @@ export function LoanForms() {
   if (kind === 'loan') return <Detail p={p} />
   if (!owner || !['approve', 'issue', 'cancel-loan'].includes(kind)) return null
   const issue = kind === 'issue'
+  const cashIssue = issue && method === 'Cash'
+  const short =
+    cashIssue && data.availableCash !== undefined && data.availableCash < netCash(p.loan)
   const target = issue ? 'Active' : kind === 'approve' ? 'Approved' : 'Cancelled'
   return (
     <Dialog
       title={issue ? 'Disburse loan' : kind === 'approve' ? 'Approve loan' : 'Cancel loan'}
       submit="Confirm"
+      disabled={short}
       onSave={(f) => {
         if (p.loan.first < day && target !== 'Cancelled')
           throw new Error('First due date has passed. Cancel and recreate the draft.')
@@ -553,6 +560,7 @@ export function LoanForms() {
             issue ? 'Loan disbursed' : target,
             p.loan.id,
             (b) => {
+              if (cashIssue) requireCash(cashBalance(b, OWNER), netCash(p.loan), true)
               if (issue)
                 applyRenewal(
                   b,
@@ -593,7 +601,26 @@ export function LoanForms() {
       />
       {issue && (
         <>
-          <SelectField label="Method" name="method" options={[...methods]} />
+          <SelectField
+            label="Method"
+            name="method"
+            options={[...methods]}
+            value={method}
+            onChange={(e) => setMethod(e.target.value)}
+          />
+          {cashIssue && data.availableCash !== undefined && (
+            <Facts
+              items={[
+                ['Company cash', money(data.availableCash)],
+                ['After disbursement', money(data.availableCash - netCash(p.loan))],
+              ]}
+            />
+          )}
+          {short && (
+            <p className="error" role="alert">
+              {copy('Insufficient company cash')} · {copy('Irrupu')} → {copy('Add cash')}
+            </p>
+          )}
           <TextField label="Reference" name="ref" />
           <p className="demo-note">{copy('Simulation only. No money is transferred.')}</p>
         </>
